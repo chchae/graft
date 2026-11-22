@@ -54,6 +54,21 @@ def response(text):
     return json.loads(lines[0])
 
 
+def remote_jobs_batch(settings):
+    """Group read-only registered-root queries without replacing frozen helpers."""
+    if len({item['ssh_host'] for item in settings}) != 1:
+        raise ValueError('Remote query batch must use one submission host')
+    source = Path(__file__).with_name('schrodinger_queries.py').read_text()
+    script = source+'\nprint("GRAFT_MD="+json.dumps(query('+repr(settings)+')))\n'
+    result = response(ssh(settings[0]['ssh_host'],
+        shlex.join([settings[0]['suite']+'/run', 'python3', '-']), input=script))
+    if (not isinstance(result, list) or len(result) != len(settings)
+            or not all(isinstance(rows, list) and all(isinstance(row, dict) and
+                       row.get('jobId') and row.get('status') for row in rows) for rows in result)):
+        raise RuntimeError('Invalid grouped native query; submissions withheld')
+    return result
+
+
 def remote_call(settings, action, root, *extra):
     helper = settings['helper']
     if action == 'jobs' and Path(helper).name == 'prime_gbsa_local_native.py':

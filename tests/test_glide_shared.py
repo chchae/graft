@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 import time
+import threading
 
 import pytest
 
@@ -60,6 +61,8 @@ def shared_project(project, monkeypatch):
     monkeypatch.setattr(shared,'submission_batch',batch)
     monkeypatch.setattr(shared,'license_capacity',lambda *a:dict(total=100,available=100))
     monkeypatch.setattr(shared,'group_status',lambda *a,**k:'RUNNING')
+    monkeypatch.setattr(shared,'job_details',lambda suite,jid,folder:
+                        [dict(jobId=jid,status=shared.group_status(suite,folder,None,None,[]))])
     monkeypatch.setattr(shared,'_runtime',lambda *a:None)
     return args,root,group,launches,plan
 
@@ -117,6 +120,97 @@ def test_multiple_claimers_respect_one_global_limit(shared_project):
         claims=list(pool.map(lambda _:database.claim_glide_license_retry(args.db_path,1,0,max_running=2),range(3)))
     assert len({x for x in claims if x is not None})==2
     assert claims.count(None)==1
+
+
+def test_terminal_native_capacity_is_separate_from_unpublished_scores(shared_project):
+    args, root, _, _, _ = shared_project
+    shared.service_pass(args, 1, root, 'merge', lambda *a:None)
+    task = database.glide_license_retries(args.db_path, 1, state='running')[0]
+    record = glide_recovery.load_record(shared.attempt_directory(root, task))
+    with pytest.raises(ValueError, match='complete terminal native tree'):
+        database.record_glide_native_terminal(args.db_path, task, record['job_id'], [
+            dict(jobId=record['job_id'], status='DONE'), dict(jobId='child', status='RUNNING')])
+    assert not database.glide_terminal_reservations(args.db_path, 1)
+    database.record_glide_native_terminal(args.db_path, task, record['job_id'],
+                                         [dict(jobId=record['job_id'], status='DONE')])
+    assert database.claim_glide_license_retry(args.db_path, 1, time.time(), max_running=2) is None
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        claims = list(pool.map(lambda _:database.claim_glide_license_retry(
+            args.db_path, 1, time.time(), max_running=2, computing_only=True), range(3)))
+    assert sum(v is not None for v in claims) == 1
+    assert database.glide_queue_counts(args.db_path, 1, 0)['running'] == 3
+    assert database.docking_completion_reason(args.db_path, 1, 3) is not None
+    with database.connect(args.db_path) as conn:
+        assert conn.execute('SELECT count(*) FROM compound WHERE iteration=1 AND docking_score IS NOT NULL').fetchone()[0] == 0
+
+
+def test_terminal_evidence_cannot_release_a_new_retry_attempt(shared_project):
+    args, root, _, _, _ = shared_project
+    tid = database.claim_glide_license_retry(args.db_path, 1, 0, max_running=1)
+    task = database.glide_license_retries(args.db_path, 1, task_id=tid)[0]
+    database.record_glide_native_terminal(args.db_path, task, 'old', [dict(jobId='old', status='FAILED')])
+    database.finish_glide_license_retry(args.db_path, tid, license_error=True, now=0)
+    # Retire the two ordinary tasks, so the retry is next after its cooldown.
+    for _ in range(2):
+        other = database.claim_glide_license_retry(args.db_path, 1, 0)
+        database.finish_glide_license_retry(args.db_path, other)
+    assert database.claim_glide_license_retry(args.db_path, 1, 31) == tid
+    assert database.glide_license_retries(args.db_path, 1, task_id=tid)[0]['attempts'] == 2
+    assert not database.glide_terminal_reservations(args.db_path, 1)
+    with pytest.raises(RuntimeError, match='attempt changed'):
+        database.record_glide_native_terminal(args.db_path, task, 'old', [dict(jobId='old', status='DONE')])
+
+
+def test_continuous_refill_does_not_wait_for_slow_result_collection(shared_project, monkeypatch):
+    args, root, _, launches, _ = shared_project
+    initial = threading.Event()
+    refilled = threading.Event()
+    original = shared.c.submit_glide
+    def submit(*a, **kw):
+        result = original(*a, **kw)
+        if len(launches) >= 2:
+            initial.set()
+        if len(launches) >= 3:
+            refilled.set()
+        return result
+    def collect(*a, wakeup=None, **kw):
+        assert initial.wait(3)
+        task = database.glide_license_retries(args.db_path, 1, state='running')[0]
+        record = glide_recovery.load_record(shared.attempt_directory(root, task))
+        database.record_glide_native_terminal(args.db_path, task, record['job_id'],
+                                             [dict(jobId=record['job_id'], status='DONE')])
+        wakeup.set()
+        assert refilled.wait(3), 'new launch waited for unrelated score/pose collection'
+        raise RuntimeError('verified refill before collection')
+    monkeypatch.setattr(shared.c, 'submit_glide', submit)
+    monkeypatch.setattr(shared, 'reconcile', collect)
+    monkeypatch.setattr(shared, 'GLIDE_SHARED_POLL_SECONDS', .01)
+    with pytest.raises(RuntimeError, match='verified refill before collection'):
+        shared.service(args, 1, root, 'merge', lambda *a:None)
+    assert len(launches) == 3
+    assert database.glide_queue_counts(args.db_path, 1, 0)['done'] == 0
+    assert not any(t.name.startswith('glide-shared-collector') for t in threading.enumerate())
+
+
+def test_claimed_wave_prepares_inputs_concurrently_but_launches_serially(shared_project, monkeypatch):
+    args, root, _, launches, _ = shared_project
+    prepare = shared.retry._helper
+    barrier = threading.Barrier(2)
+    owner = threading.get_ident()
+    threads = []
+    def helper(*a, **kw):
+        threads.append(threading.get_ident())
+        barrier.wait(3)
+        return prepare(*a, **kw)
+    submit = shared.c.submit_glide
+    def launch(*a, **kw):
+        assert threading.get_ident() == owner
+        return submit(*a, **kw)
+    monkeypatch.setattr(shared.retry, '_helper', helper)
+    monkeypatch.setattr(shared.c, 'submit_glide', launch)
+    shared.service_pass(args, 1, root, 'merge', lambda *a:None)
+    assert len(set(threads)) == 2 and owner not in threads
+    assert len(launches) == 2
 
 
 def test_batch_ordinals_share_capacity_across_references(shared_project):

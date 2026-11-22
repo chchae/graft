@@ -1,5 +1,63 @@
 # Graft specification
 
+## Continuous Glide admission and shared native status queries (2026-11-22)
+
+**Confirmed user request:** reduce repeated status queries to the same server
+and keep available Glide slots replenished, preserving scientific behavior and
+all existing work. Read-only observation found approximately five-minute gaps
+between serial submission waves, about 100 active jobs despite a 214-job SLM
+ceiling and idle Slurm CPU capacity.
+
+**Implementation:** group supported remote registrations by submission host and
+compatible Python runtime. Stream a read-only query session without modifying
+frozen helpers. Modern trees are memoized by user, verified JobServer scope and
+JobId for that invocation; canonical-client fallback avoids unverified aliases.
+All registered roots still inspect native journals and unsubmitted pool intents.
+Distinct legacy installations and ownership qualifier flags remain separate.
+Modern queries use up to four independent CLI processes; legacy database API
+reads remain serialized. Every new guard obtains fresh status, and lookup errors
+withhold submissions. No registry entry is discarded for being old or missing.
+
+The shared Glide service keeps its single result collector alive while the
+submitter admits finite waves of at most 32 jobs. Up to four input preparations
+overlap; native submission, durable intent and returned JobId remain sequential
+under the existing cross-project fence. The collector queries up to four native
+trees concurrently and remains the sole scientific score/pose publisher.
+A non-destructive glide_native_terminal table stores complete terminal-tree
+proof by task, attempt and native JobId. Verified ended calculations release
+compute reservations before download/import/merge, but their queue stays pending
+scientific publication. Atomic shared claims count only unreleased reservations;
+legacy serial claims retain their old conservative default. New retry attempts
+cannot reuse earlier terminal proof. Unknown intents, live children and changed
+identities never release a slot. GBSA readiness and publication barriers remain.
+A completion event wakes admission with a five-second fallback poll. CPU/SLM
+budgets, complete compound-state grouping, cached queues, SP constraints, scores,
+poses and existing JobIds are preserved. No live/uncertain native jobs are reset.
+
+**Verification:** full suite 3,204 passed, eight skipped; 1,090 affected tests
+passed before the final focused ownership-qualifier regression. Focused tests
+cover same-server reuse, distinct servers, fresh guard cycles, every uncertain
+root, live children, malformed queries, no ownership promotion, early slot
+release with slow collection, atomic capacity, retry generations and concurrent
+preparation with sequential launch. Syntax/import and diff checks pass. A real
+read-only grouped global query completed in 20.54 seconds. The historical
+297-second submission gaps include other phases and are not a controlled
+before/after benchmark; sustained throughput improvement requires observation.
+
+**Operational application:** interrupted only the iter6 Glide controller at a
+verified read-only/idle boundary. The existing Slurm jobs continued; its driver
+started the replacement controller. Frozen reference plans, earlier docking
+scores and saved native identities were verified preserved. Initial post-rollout
+observations: submission median 1.33 seconds versus the earlier 2.24 seconds,
+and an observed between-wave gap of 28.59 seconds versus earlier roughly
+297-second gaps. Live admission logs reported 25.52-26.63-second guard checks.
+These are observations from a changing live queue, not a controlled scientific
+benchmark or a guarantee of sustained 214-slot occupancy.
+At 12:37:43 KST, Slurm reported 200 running Glide jobs and both CPU nodes
+in use; this confirms improved live concurrency relative to the earlier roughly
+100-job observations. Frozen plans, prior scores and saved JobIds were checked
+again and preserved. No native job was cancelled or scientific result reset.
+
 ## Fill the 192-core post-MD Prime queue across compounds (2026-11-21)
 
 **Confirmed user request:** post-MD Prime calculations must be able to use all

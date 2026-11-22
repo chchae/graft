@@ -368,7 +368,8 @@ def reset_latest_glide_after_native_retirement(path, iteration, backup):
                              'failure_message=NULL,modified_at=CURRENT_TIMESTAMP WHERE iteration=?',
                              (State.LIGPREPPED, iteration)).rowcount
         for table in ('glide_timeout_collection', 'glide_license_retry', 'glide_license_audit',
-                      'glide_shared_plan', 'glide_shared_publication', 'glide_batch_runtime'):
+                      'glide_shared_plan', 'glide_shared_publication', 'glide_batch_runtime',
+                      'glide_native_terminal'):
             if table in tables:
                 conn.execute(f'DELETE FROM {table} WHERE iteration=?', (iteration,))
         if 'stage_timing' in tables:
@@ -2434,6 +2435,10 @@ def _ensure_glide_license_retry(conn):
     conn.execute('CREATE TABLE IF NOT EXISTS glide_batch_runtime ('
                  'task_id INTEGER NOT NULL,attempt INTEGER NOT NULL,iteration INTEGER NOT NULL,'
                  'seconds REAL NOT NULL,structures INTEGER NOT NULL,PRIMARY KEY(task_id,attempt))')
+    conn.execute('CREATE TABLE IF NOT EXISTS glide_native_terminal ('
+                 'task_id INTEGER NOT NULL REFERENCES glide_license_retry(id) ON DELETE CASCADE,'
+                 'attempt INTEGER NOT NULL,iteration INTEGER NOT NULL,job_id TEXT NOT NULL,'
+                 'verified_at REAL NOT NULL,proof TEXT NOT NULL,PRIMARY KEY(task_id,attempt))')
     conn.execute('CREATE TABLE IF NOT EXISTS glide_license_audit ('
                  'iteration INTEGER NOT NULL,reference_id INTEGER NOT NULL,source_job_id TEXT NOT NULL,'
                  'completed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(iteration,reference_id,source_job_id))')
@@ -2598,14 +2603,49 @@ def glide_observed_batch_size(path, iteration, default, target_seconds):
     return min(default, max(1, int(target_seconds/statistics.median(rates)))) if rates else default
 
 
-def claim_glide_license_retry(path, iteration, now, max_running=1):
+def glide_terminal_reservations(path, iteration):
+    """Positive native termination evidence, separate from score publication."""
+    with connect(path) as conn:
+        _ensure_glide_license_retry(conn)
+        return dict(conn.execute('SELECT q.id,t.job_id FROM glide_license_retry q '
+                    'JOIN glide_native_terminal t ON t.task_id=q.id AND t.attempt=q.attempts '
+                    "WHERE q.iteration=? AND q.state='running'", (iteration,)))
+
+
+def record_glide_native_terminal(path, task, job_id, jobs):
+    import json
+    import time
+    terminal = {'DONE', 'FAILED', 'STOPPED', 'CANCELED'}
+    if (not job_id or not jobs or not any(r.get('jobId') == job_id for r in jobs)
+            or any(not r.get('jobId') or r.get('status') not in terminal for r in jobs)):
+        raise ValueError('A complete terminal native tree is required to release Glide capacity')
+    proof = json.dumps([dict(jobId=r['jobId'], status=r['status']) for r in jobs], sort_keys=True)
+    with connect(path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        _ensure_glide_license_retry(conn)
+        row = conn.execute('SELECT attempts,state,iteration FROM glide_license_retry WHERE id=?', (task['id'],)).fetchone()
+        if row is None or row[:2] != (task['attempts'], 'running'):
+            raise RuntimeError('Glide attempt changed while verifying native termination')
+        old = conn.execute('SELECT job_id FROM glide_native_terminal WHERE task_id=? AND attempt=?',
+                           (task['id'], task['attempts'])).fetchone()
+        if old and old[0] != job_id:
+            raise RuntimeError('Glide terminal evidence belongs to a different native JobId')
+        conn.execute('INSERT OR IGNORE INTO glide_native_terminal VALUES (?,?,?,?,?,?)',
+                     (task['id'], task['attempts'], row[2], job_id, time.time(), proof))
+
+
+def claim_glide_license_retry(path, iteration, now, max_running=1, *, computing_only=False):
     """Atomically claim within the caller's verified shared capacity."""
     if isinstance(max_running, bool) or not isinstance(max_running, int) or max_running < 1:
         raise ValueError('Glide capacity must be a positive integer')
     with connect(path) as conn:
         conn.execute('BEGIN IMMEDIATE')
         _ensure_glide_license_retry(conn)
-        if conn.execute("SELECT COUNT(*) FROM glide_license_retry WHERE iteration=? AND state='running'", (iteration,)).fetchone()[0] >= max_running:
+        active = "SELECT COUNT(*) FROM glide_license_retry q WHERE iteration=? AND state='running'"
+        if computing_only:
+            active += (' AND NOT EXISTS (SELECT 1 FROM glide_native_terminal t '
+                       'WHERE t.task_id=q.id AND t.attempt=q.attempts)')
+        if conn.execute(active, (iteration,)).fetchone()[0] >= max_running:
             return None
         row = conn.execute("SELECT id FROM glide_license_retry WHERE iteration=? AND state='pending' "
                            "AND not_before<=? ORDER BY CASE kind WHEN 'ordinary' THEN 0 ELSE 1 END,"

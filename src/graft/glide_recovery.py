@@ -185,23 +185,25 @@ def enforce_timeout(suite, directory, record, timeout_seconds, *, jobs=None):
     return 'RUNNING' if any(j.get('status') not in TERMINAL for j in jobs) and intents else None
 
 
-def group_status(suite, directory, log_file, output_file, live=None, timeout_seconds=0):
+def group_status(suite, directory, log_file, output_file, live=None, timeout_seconds=0, *, jobs=None):
     """Return a native status, UNKNOWN, or None for an unsubmitted group."""
     try:
-        return _group_status(suite, directory, log_file, output_file, live, timeout_seconds)
+        return _group_status(suite, directory, log_file, output_file, live, timeout_seconds, jobs=jobs)
     except (JobStatusUnavailable, subprocess.SubprocessError) as exc:
         print(f'[WARNING] Glide {Path(directory).name}: native status/recovery unavailable; '
               f'keeping UNKNOWN for retry: {native_error_message(exc)}', flush=True)
         return 'UNKNOWN'
 
 
-def _group_status(suite, directory, log_file, output_file, live=None, timeout_seconds=0):
+def _group_status(suite, directory, log_file, output_file, live=None, timeout_seconds=0, *, jobs=None):
     directory = Path(directory)
     live = active_jobs(suite) if live is None else live
     matches = [j for j in live if job_kind(j) == 'glide' and
                belongs_to_directory(j, directory)]
     record = load_record(directory)
-    jobs = None
+    if jobs is not None and (not record or not record.get('job_id') or
+                            not any(j.get('jobId') == record['job_id'] for j in jobs)):
+        raise JobStatusUnavailable('Native snapshot does not match the saved Glide parent')
     if matches:
         parents = [j for j in matches if not j.get('parentJobId')]
         if parents:

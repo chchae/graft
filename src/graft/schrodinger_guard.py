@@ -5,6 +5,7 @@ import re
 import os
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -87,16 +88,22 @@ def _local_active_jobs(suite):
         if result.returncode == 1 and message == 'No jobs matching your search criteria were found.':
             return []
         result.check_returncode()
-    rows = {}
-    inspected = set()
-    for job_id in result.stdout.splitlines():
-        job_id = job_id.strip()
-        if not job_id or job_id in inspected:
-            continue
-        for job in job_details(suite, job_id):
-            inspected.add(job['jobId'])
-            if job.get('status') not in TERMINAL:
-                rows[job['jobId']] = job
+    rows, inspected = {}, set()
+    pending = list(dict.fromkeys(result.stdout.split()))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        width = 1
+        while pending:
+            selected = []
+            while pending and len(selected) < width:
+                identity = pending.pop(0)
+                if identity not in inspected:
+                    selected.append(pool.submit(job_details, suite, identity))
+            for future in selected:
+                for job in future.result():
+                    inspected.add(job['jobId'])
+                    if job.get('status') not in TERMINAL:
+                        rows[job['jobId']] = job
+            width = 4
     return list(rows.values())
 
 
@@ -159,13 +166,28 @@ def active_jobs(suite):
             inspected.add(identity)
     registry = _md_registry()
     if registry.exists():
-        from graft.md_gbsa import remote_call, response
+        from graft.md_gbsa import remote_call, response, remote_jobs_batch
+        groups = {}
         for settings in json.loads(registry.read_text()).values():
-            for job in response(remote_call(settings,'jobs',settings['root'])):
-                rows.append(dict(job,graft_md_remote=True,
-                    graft_md_local_compute=settings['helper'].endswith('/md_gbsa_local_native.py'),
-                    graft_prime_local_compute=settings['helper'].endswith('/prime_gbsa_local_native.py')))
-    return rows
+            runtime = 'modern' if Path(settings['helper']).name == 'native.py' else settings['suite']
+            groups.setdefault((settings['ssh_host'], runtime), []).append(settings)
+        for settings_group in groups.values():
+            supported = {'native.py', 'md_gbsa_local_native.py', 'prime_gbsa_local_native.py'}
+            if len(settings_group) > 1 and all(Path(s['helper']).name in supported for s in settings_group):
+                results = remote_jobs_batch(settings_group)
+            else:
+                results = [response(remote_call(s, 'jobs', s['root'])) for s in settings_group]
+            for settings, jobs in zip(settings_group, results):
+                for job in jobs:
+                    rows.append(dict(job,graft_md_remote=True,
+                        graft_md_local_compute=settings['helper'].endswith('/md_gbsa_local_native.py'),
+                        graft_prime_local_compute=settings['helper'].endswith('/prime_gbsa_local_native.py')))
+    # Preserve qualifier flags when deduplicating: an unmanaged observation
+    # must never become MD-owned merely because another client sees its JobId.
+    unique = {}
+    for row in rows:
+        unique.setdefault(json.dumps(row, sort_keys=True), row)
+    return list(unique.values())
 
 def belongs_to_directory(job, directory):
     launch = job.get('spec', {}).get('launchParams', {}).get('launchDirectory')
