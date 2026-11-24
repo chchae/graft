@@ -1,5 +1,74 @@
 # Graft specification
 
+## Prime server SSH alias primer (2026-11-24)
+
+**Confirmed user request:** rename the program's Prime host to `primer` in source
+and TOML. New Glide-local, Prime-local and post-MD Prime-local settings default
+to `primer`; this replaces the previous `prime` Glide default and legacy `adam`
+Prime/MD defaults. Current project TOMLs and local-compute example TOMLs use
+`primer`. Explicit custom host overrides remain supported. Shared directory
+paths, native localhost compute hosts, stage names, executable names and scores
+are unchanged. Saved selections, submitted-job journals and retired-server
+registrations retain their frozen endpoints for recovery; historical output
+and backup TOMLs are not rewritten. No existing job or database is migrated.
+
+**Verification:** 276 affected configuration/transport/recovery tests passed;
+the full suite passed 3,208 with eight skipped. All current project/example
+TOMLs parse with the expected host values; compileall, package/CLI imports and
+diff checks passed. Existing multiprocessing warnings remain. Tests use mocked
+transport and do not verify SSH connectivity to `primer`.
+
+## Bound post-MD Prime batching latency (2026-11-24)
+
+**Confirmed user request:** start post-MD GBSA for ready compounds while other
+selected compounds are still in MD, after comparing an Antigravity review with
+an independent implementation assessment. Iter10 evidence shows 24 compounds
+with five snapshots each (120 total), below the 192-slot full-wave threshold:
+first MD finished at 14:36:49 KST, last MD at 14:47:29, and Prime started at
+14:48:05. These native journal timestamps establish scheduling delay, not a
+scientific accuracy or controlled performance benchmark.
+
+**Implementation choice:** the independent MD worker tracks each prepared,
+unbound task with a monotonic timestamp. Request a new native batch after
+fifteen seconds without another newly prepared unbound input and no active
+frame preparation, or after sixty seconds from the oldest unbound input even
+when frame preparation is still running. Full CPU waves and final smaller waves
+remain immediately eligible. Later arrivals and fenced submission
+attempts retain the oldest waiting task's absolute deadline. Successful pool
+binding removes that task's timer; restart starts a new bounded coalescing period.
+This supersedes the mandatory full-wave wait in the 2026-11-21 implementation;
+192 remains a concurrency cap, not a minimum input count. The sixty seconds bound
+only intentional batching delay after frame preparation, not native admission,
+other active/uncertain work, transport, verification or controller polling.
+
+Keep native pooling and actual-frame NJOBS, frozen scientific helpers/settings,
+replica separation, durable native identities and uncertain-intent reservations,
+cross-project Glide/Prime exclusion, native parent/child verification, archived
+coordinates and single-owner SQLite publication. No driver scheduling or
+scientific protocol change; never reset results or cancel/relaunch existing work.
+
+**Design review:** Antigravity recommended a quiet period plus an absolute
+ceiling to avoid fragmenting near-simultaneous MD completions into tiny serialized
+Prime parents. Adopt fifteen seconds quiet / sixty seconds maximum as operational
+choices, not measured optima. Its example gated both paths on no active frame
+preparation; reject that gate for the absolute ceiling because a slow transfer
+would otherwise recreate an indefinite barrier. Keep per-task timestamps so
+later arrivals and fenced retries cannot extend an older input's ceiling. CPU
+utilization and predicted speedups in that review were not independently
+measured and are not certified here.
+
+**Verification:** four new regressions cover quiet-period coalescing of later
+frames while another MD runs, a partial batch while the last MD
+is still running, a deadline surviving later arrivals and a fenced submission,
+and a partial batch publishing before unrelated slow frame preparation fails.
+Existing full/final wave tests use a stopped clock to verify immediate eligibility;
+existing recovery, native-pool, replica and owner-only persistence tests remain.
+The focused MD suite passed 228 tests; the full suite passed 3,208 with eight
+skipped. Compileall, package/CLI imports and scoped diff checks passed. Existing
+multiprocessing/fork deprecation warnings remain. Mock tests validate scheduling
+and recovery, not native scientific calculations or production speedup. No
+production job was stopped/submitted and no production DB/result was changed.
+
 ## Continuous Glide admission and shared native status queries (2026-11-22)
 
 **Confirmed user request:** reduce repeated status queries to the same server

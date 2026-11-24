@@ -878,10 +878,14 @@ To run new Glide iterations on the Prime server's local CPUs, add:
 ```toml
 glide_local = true
 glide-cpus = 32
-# glide-local-host = "prime"
+# glide-local-host = "primer"
 # glide-local-schrodinger = "/home/schrodinger/default"
 # glide-local-work-dir = "/home1/prime_share"
 ```
+
+The SSH host defaults to `primer` for `glide-local-host`,
+`prime-gbsa-local-host` and `md-gbsa-local-host`. Existing saved jobs retain their
+frozen host aliases for recovery.
 
 `glide_local` defaults to false (`glide-local` is also accepted). This overrides
 Glide's Slurm/host destination only; LigPrep, Amber and Prime MM-GBSA retain their

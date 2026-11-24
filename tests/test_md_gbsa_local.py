@@ -46,7 +46,7 @@ def test_local_defaults_and_legacy_protocol_stays_separate():
     config = md_gbsa_settings({})
     assert config['md_gbsa_local_compute'] is False
     assert config['md_gbsa_local_cpus'] == 16
-    assert config['md_gbsa_local_host'] == 'adam'
+    assert config['md_gbsa_local_host'] == 'primer'
     assert config['md_gbsa_local_work_dir'] == '/home1/prime_share'
     settings = dict(root='/remote/run',protocol=dict(seed=1))
     assert local.add_settings(SimpleNamespace(),settings) == settings

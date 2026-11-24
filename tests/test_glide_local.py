@@ -21,7 +21,7 @@ def test_invalid_config(key, value):
 def test_defaults_and_alias():
     assert glide_local_settings({})['glide_local'] is False
     config = glide_local_settings({'glide_local': True})
-    assert config['glide_local_host'] == 'prime'
+    assert config['glide_local_host'] == 'primer'
     assert config['glide_local_schrodinger'] == '/home/schrodinger/default'
     assert glide_local_settings({'glide-local': True}) == config
     with pytest.raises(ValueError, match='disagree'):
@@ -40,7 +40,7 @@ def project(tmp_path, monkeypatch):
         **glide_local_settings({'glide_local': True, 'glide-local-work-dir': str(tmp_path/'share')}))
     from graft import md_gbsa
     def ssh(host, command):
-        assert host == 'prime'
+        assert host in {'prime', 'primer'}
         import shlex
         tokens = shlex.split(command)
         if tokens[0] == 'cat':
@@ -61,6 +61,7 @@ def test_new_backend_has_shared_inputs_localhost_and_no_slurm(project):
     assert args.glide_host == 'localhost' and args.glide_cpus == 4
     assert args.glide_shared_queue and not args.use_slurm
     backend = local.backend_settings(args.schrodinger)
+    assert backend['host'] == 'primer'
     assert backend['remote_suite'] == '/home/schrodinger/default'
     assert json.loads(guard.local_glide_registry().read_text()) == [str(args.schrodinger)]
     assert 'exec ' in (args.schrodinger/'run').read_text()
@@ -68,6 +69,7 @@ def test_new_backend_has_shared_inputs_localhost_and_no_slurm(project):
 
 def test_restart_pins_backend_even_when_disabled_and_config_changes(project):
     args = project
+    args.glide_local_host = 'prime'  # A saved legacy alias remains pinned.
     local.configure_backend(args, 1)
     suite, grid = args.schrodinger, args.grid
     args.glide_local = False
@@ -278,11 +280,11 @@ def test_cleanup_preserves_results_scores_logs_and_neighbors_before_removing_sha
     assert receipt['cleaned'] and receipt['native'][0]['status'] == 'DONE'
     clients = json.loads(guard.local_glide_registry().read_text())
     assert str(old_client) not in clients and len(clients) == 1
-    assert local.backend_settings(clients[0])['host'] == 'prime'
+    assert local.backend_settings(clients[0])['host'] == 'primer'
     assert not Path(clients[0]).is_relative_to(args.output)
     assert cleanup.resume_cleanup(args, 1) is True
     args.output.rename(args.output.with_name('archived-output'))
-    assert local.backend_settings(clients[0])['host'] == 'prime'
+    assert local.backend_settings(clients[0])['host'] == 'primer'
 
 
 @pytest.mark.parametrize('status', ['RUNNING', 'WAITING', None])

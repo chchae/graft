@@ -8,14 +8,16 @@ from graft import md_gbsa, md_gbsa_local as local, schrodinger_guard as guard
 
 _IO_WORKERS = 4
 _POLL_SECONDS = 5.
+_BATCH_QUIET_SECONDS = 15.
+_BATCH_MAX_SECONDS = 60.
 
 
 def run(args, iteration, settings, tasks, progress, status_file, directory,
         resolved, progress_lock, admission_errors):
     """Keep scientific I/O off the single SQLite/submission owner.
 
-    Accumulate a full CPU wave across distinct compounds before a new native
-    parent. Flush a smaller final wave once no more MD/frame inputs are coming.
+    Coalesce ready frames until input has been quiet for fifteen seconds, with
+    a sixty-second ceiling. Full CPU waves and final waves need no extra delay.
     Existing bindings/journals always recover before considering a new batch.
     """
     remaining = {(cid, replica): (cid, replica, root) for cid, replica, root in tasks
@@ -24,6 +26,7 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
     preparing, collecting = {}, {}
     archive = directory/'adam-results'
     next_poll = {}
+    ready_since = {}
     failures, failed_io = [], set()
     terminal = set()
 
@@ -131,10 +134,19 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
                                                   for key in remaining)
                 distinct = {key[0] for key, _ in unbound}
                 ready_frames = len(distinct)*settings['protocol']['snapshots']
+                now = time.monotonic()
+                # Track each waiting task, so new arrivals or a fenced launch
+                # cannot postpone the oldest prepared input indefinitely.
+                ready_since = {key: ready_since.get(key, now) for key, _ in unbound}
+                # A slow/stuck transfer must not extend the absolute deadline.
+                batch_due = bool(ready_since) and (
+                    now - min(ready_since.values()) >= _BATCH_MAX_SECONDS
+                    or (not preparing
+                        and now - max(ready_since.values()) >= _BATCH_QUIET_SECONDS))
                 candidate = next(((key, token) for key, token in bound
                                   if time.monotonic() >= next_poll.get(token, 0)), None)
                 if candidate is None and unbound and (ready_frames >= settings['local_compute']['slots']
-                                                       or not incoming):
+                                                       or not incoming or batch_due):
                     key, _ = unbound[0]
                     if time.monotonic() >= next_poll.get('new', 0):
                         candidate = key, 'new'

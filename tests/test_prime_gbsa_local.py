@@ -76,7 +76,7 @@ def test_local_prime_uses_one_sixteen_slot_batch_and_pins_defaults(project):
     assert '-rflexdist' not in cmd and '-frozen' not in cmd
     assert record['owner']['prime_gbsa_flexdist']==0
     args.prime_gbsa_local_compute=False
-    assert record['backend']['ssh_host']=='adam'
+    assert record['backend']['ssh_host']=='primer'
 
 
 def test_local_prime_flexibility_keeps_sidechains_and_configured_distance(project,monkeypatch):
@@ -283,7 +283,7 @@ def test_local_prime_cpu_budget_is_pinned_and_remotely_accepted(project, slots):
     assert calculator.validate(root)['slots'] == slots
     # The earlier manifest retains its own resources and host for recovery.
     assert record['owner']['slots'] == 16
-    assert record['backend']['ssh_host'] == 'adam'
+    assert record['backend']['ssh_host'] == 'primer'
 
 
 @pytest.mark.parametrize('slots', [0, 193, True, 1.5])

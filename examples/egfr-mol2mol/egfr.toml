@@ -84,7 +84,7 @@ amber-ssh-config = "/home1/chchae/.ssh/config"
 # 진행 중·복구 대기·재시도 가능 작업은 기다립니다. 서로 다른 score를 섞어 순위를 만들지 않습니다.
 # 유효 결과가 일부만 있으면 그 집합에서 최대 50개만 선택하며 다른 tier로 보충하지 않습니다.
 prime-gbsa-local-compute = true
-prime-gbsa-local-host = "prime"
+prime-gbsa-local-host = "primer"
 prime-gbsa-local-work-dir = "/home1/prime_share"
 prime-gbsa-local-schrodinger = "/home/schrodinger/2025-3-IL"
 prime-gbsa-local-cpus = 192  # 준비된 계산이 충분하면 전체 코어 사용
@@ -104,7 +104,7 @@ md-gbsa-snapshots = 20  # 추출 목표; NJOBS는 실제 입력 MAEGZ 프레임 
 md-gbsa-production-ns = 5.0
 
 md-gbsa-local-compute = true
-md-gbsa-local-host = "prime"
+md-gbsa-local-host = "primer"
 md-gbsa-local-work-dir = "/home1/prime_share"
 md-gbsa-local-schrodinger = "/home/schrodinger/2025-3-IL"
 md-gbsa-local-cpus = 192  # 준비된 여러 분자의 프레임을 공통 큐에서 처리

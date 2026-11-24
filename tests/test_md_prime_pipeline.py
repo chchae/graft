@@ -1,6 +1,7 @@
 """Native batching and worker I/O scheduling; fake energies do not validate science."""
 from contextlib import nullcontext
 import json
+from itertools import count
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -100,7 +101,8 @@ def project(tmp_path, monkeypatch):
     return create
 
 
-def test_full_192_slot_wave_and_immediate_owner_commits(project):
+def test_full_192_slot_wave_and_immediate_owner_commits(project, monkeypatch):
+    monkeypatch.setattr(pipeline, 'time', SimpleNamespace(monotonic=lambda: 0.))
     run, state, db, _, _ = project(40)
     run()
     assert len(state['batches'][0])*5 >= 192
@@ -111,10 +113,131 @@ def test_full_192_slot_wave_and_immediate_owner_commits(project):
     assert not any(t.name.startswith(('graft-md-frames', 'graft-md-collect')) for t in threading.enumerate())
 
 
-def test_small_final_wave_does_not_wait_for_192_snapshots(project):
+def test_small_final_wave_does_not_wait_for_192_snapshots(project, monkeypatch):
+    monkeypatch.setattr(pipeline, 'time', SimpleNamespace(monotonic=lambda: 0.))
     run, state, db, _, _ = project(3)
     run()
     assert len(state['batches']) == 1 and len(state['batches'][0]) == 3
+    assert database.completed_md_ids(db, 1) == {1, 2, 3}
+
+
+def test_partial_wave_starts_while_last_md_is_still_running(project, monkeypatch):
+    run, state, db, _, progress = project(24)
+    progress[str((24, 0))] = dict(phase='md', status='running')
+    ticks = count(step=5)
+    monkeypatch.setattr(pipeline, 'time', SimpleNamespace(monotonic=lambda: float(next(ticks))))
+    original = local.poll
+
+    def poll(*args, **kwargs):
+        if not state['batches']:
+            assert progress[str((24, 0))]['phase'] == 'md'
+            progress[str((24, 0))] = dict(phase='frames', status='pending')
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(local, 'poll', poll)
+    # Release the deliberately stalled MD even if the old all-MD barrier returns.
+    watchdog = threading.Timer(3., lambda: progress.update({
+        str((24, 0)): dict(phase='frames', status='pending')}))
+    watchdog.start()
+    try:
+        run()
+    finally:
+        watchdog.cancel()
+        watchdog.join()
+    assert 24 not in state['batches'][0]
+    assert sorted(cid for batch in state['batches'] for cid in batch) == list(range(1, 25))
+    assert database.completed_md_ids(db, 1) == set(range(1, 25))
+
+
+def test_partial_batch_deadline_survives_new_arrivals_and_submission_fence(project, monkeypatch):
+    # Isolate the hard ceiling from the shorter quiet-period dispatch path.
+    monkeypatch.setattr(pipeline, '_BATCH_QUIET_SECONDS', 100.)
+    run, state, db, _, progress = project(3)
+    progress[str((2, 0))] = dict(phase='md', status='running')
+    progress[str((3, 0))] = dict(phase='md', status='running')
+    clock = [0.]
+    first_ready = []
+    attempts = []
+
+    def monotonic():
+        clock[0] += 10.
+        if progress[str((1, 0))].get('frames_prepared'):
+            if not first_ready:
+                first_ready.append(clock[0])
+            if clock[0] >= first_ready[0] + 50.:
+                # A later MD becomes ready just before the original deadline.
+                if progress[str((2, 0))]['phase'] == 'md':
+                    progress[str((2, 0))] = dict(phase='frames', status='pending')
+        assert clock[0] < 200 or state['started'].is_set(), 'partial batch deadline kept resetting'
+        return clock[0]
+
+    monkeypatch.setattr(pipeline, 'time', SimpleNamespace(monotonic=monotonic))
+    original = local.poll
+
+    def poll(*args, **kwargs):
+        if not state['batches']:
+            attempts.append(clock[0])
+            assert progress[str((3, 0))]['phase'] == 'md'
+            assert pipeline._BATCH_MAX_SECONDS <= attempts[0] - first_ready[0] <= 70.
+            if len(attempts) == 1:
+                return dict(phase='prime', status='pending', reason='Prime pooled slot reservation')
+            assert attempts[1] - attempts[0] < pipeline._BATCH_MAX_SECONDS
+            progress[str((3, 0))] = dict(phase='frames', status='pending')
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(local, 'poll', poll)
+    run()
+    assert len(attempts) == 2
+    assert database.completed_md_ids(db, 1) == {1, 2, 3}
+
+
+def test_partial_wave_does_not_wait_for_slow_failed_preparation(project, monkeypatch):
+    run, state, db, _, _ = project(3, slow_failure=True)
+    ticks = count(step=10)
+    monkeypatch.setattr(pipeline, 'time', SimpleNamespace(monotonic=lambda: float(next(ticks))))
+    with pytest.raises(RuntimeError, match='later frame transfer failed'):
+        run()
+    assert sorted(state['batches'][0]) == [1, 2]
+    assert database.completed_md_ids(db, 1) == {1, 2}
+
+
+def test_quiet_period_coalesces_later_frames_before_next_md_finishes(project, monkeypatch):
+    run, state, db, _, progress = project(3)
+    progress[str((3, 0))] = dict(phase='md', status='running')
+    release = threading.Event()
+    first_ready, last_ready = [], []
+    clock = [0.]
+    original_prepare, original_poll = local.prepare_frames, local.poll
+
+    def prepare(config, cid, replica, root):
+        if cid == 2:
+            assert release.wait(3), 'later frame preparation did not resume'
+        return original_prepare(config, cid, replica, root)
+
+    def monotonic():
+        clock[0] += 5.
+        if progress[str((1, 0))].get('frames_prepared') and not first_ready:
+            first_ready.append(clock[0])
+        if first_ready and clock[0] >= first_ready[0] + 10.:
+            release.set()
+        if progress[str((2, 0))].get('frames_prepared') and not last_ready:
+            last_ready.append(clock[0])
+        return clock[0]
+
+    def poll(*args, **kwargs):
+        if not state['batches']:
+            assert last_ready, 'batch launched before the in-flight frames arrived'
+            assert clock[0] - last_ready[0] >= pipeline._BATCH_QUIET_SECONDS
+            assert clock[0] - first_ready[0] < pipeline._BATCH_MAX_SECONDS
+            assert progress[str((3, 0))]['phase'] == 'md'
+            progress[str((3, 0))] = dict(phase='frames', status='pending')
+        return original_poll(*args, **kwargs)
+
+    monkeypatch.setattr(local, 'prepare_frames', prepare)
+    monkeypatch.setattr(local, 'poll', poll)
+    monkeypatch.setattr(pipeline, 'time', SimpleNamespace(monotonic=monotonic))
+    run()
+    assert sorted(state['batches'][0]) == [1, 2]
     assert database.completed_md_ids(db, 1) == {1, 2, 3}
 
 

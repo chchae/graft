@@ -391,7 +391,7 @@ def md_gbsa_settings(config: dict[str, Any], base: Path | None = None) -> dict[s
         raise ValueError('md-gbsa-input-count must be a positive integer')
     result['md_gbsa_input_count'] = count
     for suffix, default in [('ssh-host', 'slurm'), ('gpu-host', 'slurm-gpu'), ('cpu-host', 'slurm-cpu'),
-                            ('local-host', 'adam')]:
+                            ('local-host', 'primer')]:
         value = config.get('md-gbsa-' + suffix, default)
         if (not isinstance(value, str) or not value or value.startswith('-')
                 or any(c.isspace() for c in value) or ':' in value):
@@ -435,7 +435,7 @@ def prime_gbsa_local_settings(config: dict[str, Any]) -> dict[str, Any]:
     cpus=config.get('prime-gbsa-local-cpus',16)
     if isinstance(cpus,bool) or not isinstance(cpus,int) or not 1<=cpus<=192:
         raise ValueError('prime-gbsa-local-cpus must be an integer between 1 and 192')
-    host=config.get('prime-gbsa-local-host','adam')
+    host=config.get('prime-gbsa-local-host','primer')
     if not isinstance(host,str) or not host or host.startswith('-') or ':' in host or any(c.isspace() for c in host):
         raise ValueError('Invalid prime-gbsa-local-host')
     result=dict(prime_gbsa_local_compute=enabled,prime_gbsa_local_cpus=cpus,prime_gbsa_local_host=host)
@@ -650,7 +650,7 @@ def glide_local_settings(config: dict[str, Any]) -> dict[str, Any]:
         raise ValueError('glide_local and glide-local disagree')
     if any(key in config and not isinstance(config[key], bool) for key in ('glide_local', 'glide-local')):
         raise ValueError('glide_local must be a boolean')
-    host = config.get('glide-local-host', 'prime')
+    host = config.get('glide-local-host', 'primer')
     if (not isinstance(host, str) or not host or host.startswith('-') or ':' in host
             or any(c.isspace() for c in host)):
         raise ValueError('Invalid glide-local-host')

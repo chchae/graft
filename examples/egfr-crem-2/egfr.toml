@@ -114,7 +114,7 @@ prime-gbsa = true
 prime-gbsa-input-count = 500
 prime-gbsa-flexdist = 6.0           # Å; ligand 주변 flexible receptor
 prime-gbsa-local-compute = true
-prime-gbsa-local-host = "prime"
+prime-gbsa-local-host = "primer"
 prime-gbsa-local-cpus = 192         # 화합물당 한 subjob; 준비된 작업 수 내에서 동시 실행
 # prime-gbsa-local-work-dir = "/home1/prime_share"  # 기본값
 # prime-gbsa-local-schrodinger = "/home/schrodinger/2025-3-IL"  # 기본값
@@ -135,7 +135,7 @@ md-gbsa-snapshots = 5              # 추출 목표; Prime NJOBS는 실제 프레
 
 # MD snapshot의 Prime GBSA 실행 환경
 md-gbsa-local-compute = true
-md-gbsa-local-host = "prime"
+md-gbsa-local-host = "primer"
 md-gbsa-local-cpus = 192            # 여러 분자의 프레임이 공유하는 CPU 예산
 # md-gbsa-local-work-dir = "/home1/prime_share"  # 기본값
 # md-gbsa-local-schrodinger = "/home/schrodinger/2025-3-IL"  # 기본값
