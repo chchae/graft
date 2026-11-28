@@ -211,6 +211,36 @@ def test_helper_log_directory_does_not_change_command_working_directory(tmp_path
     assert str(tmp_path) in (output / 'graft_commands.log').read_text()
 
 
+@pytest.mark.parametrize('action', ['inspect', 'update'])
+@pytest.mark.parametrize('level', [1, 2, 3])
+def test_reference_score_helper_logs_stay_in_output(tmp_path, monkeypatch, verbosity, action, level):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from graft import _core, reference_scores
+
+    verbosity(level)
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / 'output'
+    args = SimpleNamespace(schrodinger=Path('/suite'), reference_poses=tmp_path / 'poses.maegz',
+                           output=output)
+
+    def run(command, **kwargs):
+        assert kwargs['cwd'] is None
+        Path(command[-1]).write_text('{"records": []}')
+        if kwargs.get('stdout') is not None:
+            kwargs['stdout'].write('reference score diagnostic\n')
+
+    monkeypatch.setattr(_core.subprocess, 'run', run)
+    assert reference_scores.native(args, action, {'updates': []}) == {'records': []}
+    assert not (tmp_path / 'graft_commands.log').exists()
+    log = output / 'graft_commands.log'
+    if level < 3:
+        assert 'reference score diagnostic' in log.read_text()
+        assert action in log.read_text()
+    else:
+        assert not log.exists()
+
+
 @pytest.mark.parametrize('level', [1, 2, 3])
 def test_amber_download_preserves_artifacts_and_filters_console(tmp_path, monkeypatch, verbosity, capsys, level):
     import io

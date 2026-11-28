@@ -29,7 +29,8 @@ def native(args, action='inspect', request=None, source=None):
         inputs, output = root/'request.json', root/'result.json'
         inputs.write_text(json.dumps(request or {}, allow_nan=False))
         _core.run_command([args.schrodinger/'run', Path(__file__).with_name('reference_scores_native.py'),
-                           action, source or args.reference_poses, inputs, output])
+                           action, source or args.reference_poses, inputs, output],
+                          log_dir=args.output)
         return json.loads(output.read_text())
 
 

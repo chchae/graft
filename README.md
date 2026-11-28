@@ -354,9 +354,10 @@ this pass's newly persisted results. Level 2 retains detailed recovery/pending
 messages, and errors/reconciliation diagnostics remain visible at every level.
 
 The same setting applies to standalone stages. Amber native logs display after download rather than during remote execution. Native logs are retained;
-suppressed helper output is saved in `graft_commands.log` under `out-dir` for reference import,
+suppressed helper output is saved in `graft_commands.log` under `out-dir` for reference import and reference score processing,
 and under the corresponding stage directory for calculations and generation. Launch output is saved
 in `prime_launch.log` and `glide_launch.log` in their work directories.
+At `log_level = 3` or higher, helper output goes directly to the console without creating `graft_commands.log`.
 Failures and tracebacks remain visible at every level. Polling, JobId recovery
 and calculation eligibility are unchanged.
 
