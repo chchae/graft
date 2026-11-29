@@ -1,5 +1,51 @@
 # Independent Graft reconstruction prompt
 
+## Configurable Schrödinger license servers (2026-11-29)
+
+**Confirmed user request:** remove license-server addresses from package source;
+allow environment variables and TOML. The user explicitly selected precedence:
+nonempty `SCHRODINGER_LICENSE_SERVERS` first, then nonempty `SCHROD_LICENSE`,
+then `schrodinger-license-servers` in TOML. Values are ordered semicolon-separated
+server lists; reject invalid TOML types, empty entries, whitespace inside server
+entries and embedded NUL/newline characters. An omitted TOML option is unset.
+This supersedes the earlier mandatory hardcoded virusgpu1/atlas preference.
+
+**Implementation:** configuration remains in config.py. Pure TOML loaders expose
+and validate the option; process startup applies it before reference/native I/O.
+The process-local project option is also visible to I/O threads, without changing
+os.environ. Child environments and SSH sessions receive the selected native
+SCHRODINGER_LICENSE_SERVERS value, including generated Glide query clients and
+frozen MD/Prime helpers. Glide's capacity query uses the same ordered list,
+deduplicates servers and keeps per-server token flooring. No configured address
+means native default discovery is unchanged; capacity checks require an explicit
+list and fail closed rather than guessing a server or capacity. Installed 2026-1
+lictool status --help confirmed --licsrv-hostport and its discovery behavior.
+
+The current EGFR CReM project's former server order is explicit in its TOML,
+with both environment variables taking precedence. Standalone combichem accepts
+the same option and excludes it from scientific restart signatures. Native
+commands, protocols, frozen scientific helpers, JobIds, results and submitted
+jobs are preserved. Already-running controllers retain their loaded settings;
+restart them to use edited TOML or environment values. No global shell, server,
+license file or native job was changed by this development work.
+
+**Verification:** full suite 3,245 passed, eight skipped; compileall, package/CLI
+imports and scoped diff checks passed. Regressions cover all source precedence
+combinations, TOML application before native initialization, thread/subprocess
+and remote-shell propagation, parent-environment isolation, invalid lists,
+per-server capacity flooring and unchanged scientific recovery. No actual
+license checkout or scientific calculation was submitted; existing fork-related
+deprecation warnings remain.
+
+## Prime GBSA disabled by default (2026-11-29)
+
+**Confirmed user request:** omitting `prime-gbsa` must disable new Prime GBSA
+calculations. The TOML loader now defaults to false; explicit true enables them
+and explicit false disables them. This supersedes the previous true default.
+Saved submissions/running claims retain their existing recovery safeguards;
+no submitted job is cancelled, reset or deleted by this default change.
+Annotated reference score imports and post-MD Prime settings are unchanged.
+
 ## Prime server SSH alias primer (2026-11-24)
 
 **Confirmed user request:** rename the program's Prime host to `primer` in source
@@ -4652,7 +4698,7 @@ iteration scaffolds remain unchanged. Apply this policy only to new snapshots.
 
 **Confirmed user request:** support strict boolean `amber-gbsa = false` and
 `prime-gbsa = false`, and select elites using Glide when Prime is disabled.
-Prime defaults to true. `amber-gbsa` aliases `amber_gbsa` and the legacy
+Prime defaults to false; enable new calculations explicitly with `prime-gbsa = true` (2026-11-29 user request). `amber-gbsa` aliases `amber_gbsa` and the legacy
 `amber-gbsa-enabled`; conflicting aliases are errors. `md-gbsa=true` requires
 Prime enabled for new MD work; the current combichem project disables MD too.
 

@@ -23,14 +23,15 @@ def backend_settings(suite):
 
 
 def remote_command(settings, program, arguments, cwd):
-    from graft.config import SCHRODINGER_LICENSE_SERVERS
+    from graft.config import schrodinger_license_servers
     arguments = [str(x) for x in arguments]
     if program == 'glide':
         arguments[0] = str(Path(arguments[0]).resolve())
     if program == 'jsc' and (not arguments or arguments[0] != 'download'):
         cwd = '/'
-    command = ('export SCHRODINGER='+shlex.quote(settings['remote_suite'])+
-               ' SCHRODINGER_LICENSE_SERVERS='+shlex.quote(SCHRODINGER_LICENSE_SERVERS)+
+    servers = schrodinger_license_servers()
+    license_export = ' SCHRODINGER_LICENSE_SERVERS='+shlex.quote(servers) if servers is not None else ''
+    command = ('export SCHRODINGER='+shlex.quote(settings['remote_suite'])+license_export+
                '; cd '+shlex.quote(str(Path(cwd).resolve()))+' && exec '+
                shlex.join([settings['remote_suite']+'/'+program, *arguments]))
     return ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', settings['host'], command]

@@ -211,7 +211,10 @@ def test_target_caps_raw_candidates_and_keeps_downstream_gates(project):
     assert database.md_gbsa_completion_reason(args.db_path,1) is None
 
 
-def test_iteration_zero_stages_unchanged_and_legacy_defaults_remain(project):
+def test_iteration_zero_and_generated_stages_respect_prime_opt_in(project):
+    assert not project.prime_gbsa_enabled
+    assert [name for name, _ in driver.iteration_stages(project, 0)] == ['amber-gbsa', 'md-gbsa']
+    project.prime_gbsa_enabled = True
     stages=[name for name,_ in driver.iteration_stages(project,0)]
     assert stages==['amber-gbsa','prime_gbsa','md-gbsa']
     names=[name for name,_ in driver.iteration_stages(project,1)]

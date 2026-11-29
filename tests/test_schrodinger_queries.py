@@ -2,10 +2,12 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
+from types import SimpleNamespace
 
 import pytest
 
-from graft import md_gbsa, schrodinger_guard as guard, schrodinger_queries as queries
+from graft import driver, md_gbsa, schrodinger_guard as guard, schrodinger_queries as queries
 
 
 @pytest.fixture
@@ -138,3 +140,63 @@ def test_duplicate_job_observations_do_not_promote_unmanaged_prime(tmp_path, mon
     assert len(rows) == 2
     assert sum(bool(r.get('graft_md_remote')) for r in rows) == 1
     assert any(not r.get('graft_md_remote') for r in rows)
+
+
+@pytest.mark.parametrize('missing_child', [False, True])
+def test_missing_saved_legacy_record_retains_reservation_without_blocking_unrelated_ligprep(
+        snapshot, tmp_path, monkeypatch, missing_child):
+    settings, _, _, _ = snapshot
+    identity, child = 'prime-0-6b002d69', 'prime-0-6b002d70'
+    journal = Path(settings[0]['root'])/'prime/prime.job.json'
+    journal.parent.mkdir(parents=True)
+    journal.write_text(json.dumps(dict(job_id=identity)))
+    before = journal.read_bytes()
+    def job(jid):
+        if not missing_child or jid == child:
+            raise RuntimeError('MMJOB: Failed with error code: No such file or directory in opening file /jobdb/'+jid)
+        return SimpleNamespace(JobId=identity, ParentJobId='', isComplete=lambda: True,
+            Status='completed', ExitStatus='finished', Name='prime_mmgbsa',
+            Commandline='prime_mmgbsa input.maegz', JobHost='localhost',
+            Dir=str(journal.parent), SubJobs=[child])
+    monkeypatch.setitem(sys.modules, 'schrodinger.job', SimpleNamespace(jobcontrol=SimpleNamespace(Job=job)))
+    result = queries.query(settings)
+    uncertain = [row for row in result[0] if row['status'] == 'UNCERTAIN']
+    assert len(uncertain) == 1 and uncertain[0]['jobId'] == identity
+    assert (child if missing_child else identity) in uncertain[0]['graft_status_error']
+    assert uncertain[0]['graft_status_journal'] == str(journal)
+    assert uncertain[0]['spec']['launchParams']['launchDirectory'] == str(journal.parent)
+    assert journal.read_bytes() == before
+    monkeypatch.setattr(guard, 'active_jobs', lambda *a:
+        [dict(row, graft_md_remote=True, graft_prime_local_compute=True) for row in uncertain])
+    args = SimpleNamespace(output=tmp_path/'current-project', schrodinger=Path('/suite'))
+    assert driver.external_completion_reason(args, 1, 'ligprep') is None
+    for stage in ('glide', 'prime_gbsa'):
+        with pytest.raises(guard.SubmissionBlocked, match='completion remains uncertain'):
+            with guard.submission_guard('/suite', stage):
+                pytest.fail('Missing native record allowed a new submission')
+
+
+def test_missing_record_in_global_active_listing_still_fails_closed(snapshot, monkeypatch):
+    settings, _, _, _ = snapshot
+    identity = 'prime-0-6b002d69'
+    monkeypatch.setattr(queries.subprocess, 'run', lambda cmd, **kw:
+        subprocess.CompletedProcess(cmd, 0, identity+'\n', ''))
+    def missing(jid):
+        raise RuntimeError('MMJOB: Failed with error code: No such file or directory in opening file /jobdb/'+jid)
+    monkeypatch.setitem(sys.modules, 'schrodinger.job', SimpleNamespace(jobcontrol=SimpleNamespace(Job=missing)))
+    with pytest.raises(queries.LegacyJobRecordMissing):
+        queries.query(settings)
+
+
+@pytest.mark.parametrize('message', ['MMJOB: Permission denied in opening file /jobdb/job',
+                                   'No such file or directory', 'database corrupt'])
+def test_other_saved_legacy_query_errors_still_fail_closed(snapshot, monkeypatch, message):
+    settings, _, _, _ = snapshot
+    journal = Path(settings[0]['root'])/'prime/prime.job.json'
+    journal.parent.mkdir(parents=True)
+    journal.write_text(json.dumps(dict(job_id='prime-0-6b002d69')))
+    def failure(jid):
+        raise RuntimeError(message)
+    monkeypatch.setitem(sys.modules, 'schrodinger.job', SimpleNamespace(jobcontrol=SimpleNamespace(Job=failure)))
+    with pytest.raises(RuntimeError, match=message):
+        queries.query(settings)

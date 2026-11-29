@@ -164,9 +164,17 @@ def test_new_reference_import_retains_input_prime_gbsa_score(tmp_path, monkeypat
     known.SetProp('_Name', 'known')
     known.SetDoubleProp('r_psp_MMGBSA_dG_Bind', -42)
     missing.SetProp('_Name', 'missing')
-    monkeypatch.setattr(c, 'run_command', lambda *a, **kw: None)
+    calls = []
+    monkeypatch.setattr(c, 'run_command', lambda cmd, **kw: calls.append(cmd))
     monkeypatch.setattr(Chem, 'SDMolSupplier', lambda *a, **kw: [known, missing])
     c.import_reference_poses_to_sqlite(tmp_path / 'db.sqlite', tmp_path / 'poses.maegz', suite)
+    assert len(calls) == 1
+    assert calls[0] == [
+        suite / 'utilities/structconvert',
+        tmp_path / 'poses.maegz',
+        calls[0][-1],
+    ]
+    assert calls[0][-1].name == 'references.sdf'
     with sqlite3.connect(tmp_path / 'db.sqlite') as conn:
         assert conn.execute('SELECT name,prime_gbsa_score FROM compound ORDER BY id').fetchall() == [('known', -42), ('missing', None)]
         columns = ','.join(database.RDK_DESCRIPTOR_TYPES)

@@ -212,6 +212,8 @@ def materialize_project_references(cfg):
 
 
 def prepare_project(cfg):
+    from graft.config import set_schrodinger_license_servers
+    set_schrodinger_license_servers(cfg.get('schrodinger-license-servers'))
     frame_mode=cfg.get('growth-mode') in ('frame-cycles','fixed-frame')
     crem_mode=cfg.get('generation-backend')=='crem'
     if frame_mode and cfg['max-iteration']>1 and not cfg['elite-rank-by']:
@@ -272,6 +274,7 @@ def prepare_project(cfg):
         history['lineage_id'] = hashlib.sha256(json.dumps([root_index,history],sort_keys=True).encode()).hexdigest()
         records.append(dict(smiles=provenance.canonical_smiles(mol),molblock=Chem.MolToMolBlock(mol),history=history))
     operational = {'out-dir','config-path','max-seconds','target-count','processes','batch-size','grace-seconds','max-iteration','stop-mode','log-level','log-interval','log-structures','execution-host','remote-env-script','result-buffer-size','result-buffer-seconds','slurm-runtime-dir','slurm-allocated-hosts','slurm-nodes','slurm-cpus-per-node','slurm-poll-seconds','slurm-host','slurm-partition','slurm-time-limit','slurm-memory-mb','execution-backend','coordinator-processes','slurm-worker-index','slurm-job-id','worker-hosts','worker-ssh-known-hosts'}
+    operational.add('schrodinger-license-servers')
     frozen = {k:v for k,v in cfg.items() if k not in operational}
     frozen['input_sha256'] = {k:file_sha256(cfg[k])
                               for k in ('parents','receptor','history','reference-smiles','sidechain-library')}
@@ -522,6 +525,8 @@ def _main(argv=None):
                 '--export-only remains available for existing standalone results.'
             )
     cfg = combichem_3d_settings(ns.project_toml)
+    from graft.config import set_schrodinger_license_servers
+    set_schrodinger_license_servers(cfg['schrodinger-license-servers'])
     from graft.stages.combichem_remote import dispatch
     if dispatch(cfg, ns):
         return None

@@ -9,7 +9,7 @@ from graft.paths import stage_directory
 import tomllib
 
 
-SCHRODINGER_LICENSE_SERVERS = 'virusgpu1:53000;atlas:53000'
+_project_license_servers = None
 GLIDE_SLURM_MEMORY_MB = 2048
 GLIDE_LICENSE_RETRY_DELAY_SECONDS = 30
 GLIDE_LICENSE_RETRY_CPUS = 1
@@ -22,10 +22,41 @@ GLIDE_SHARED_ADMISSION_WAVE = 32
 GLIDE_SHARED_POLL_SECONDS = 5
 
 
-def schrodinger_environment():
-    """License priority for Graft children only; never change the caller's env."""
+def validate_license_servers(value, source='schrodinger-license-servers'):
+    """Preserve server order while rejecting empty entries and invalid values."""
+    if value is None:
+        return None
+    if (not isinstance(value, str) or not value.strip() or any(char in value for char in '\0\r\n')
+            or any(not item.strip() or re.search(r'\s', item.strip()) for item in value.split(';'))):
+        raise ValueError(f'{source} must be a nonempty semicolon-separated server list')
+    return ';'.join(item.strip() for item in value.split(';'))
+
+
+def set_schrodinger_license_servers(value):
+    """Set this worker process's project option, also visible to its I/O threads."""
+    global _project_license_servers
+    _project_license_servers = validate_license_servers(value)
+
+
+def schrodinger_license_servers():
+    """Resolve the optional Graft override without changing the parent env."""
     import os
-    return dict(os.environ, SCHRODINGER_LICENSE_SERVERS=SCHRODINGER_LICENSE_SERVERS)
+    if os.environ.get('SCHRODINGER_LICENSE_SERVERS'):
+        return validate_license_servers(os.environ['SCHRODINGER_LICENSE_SERVERS'],
+                                        'SCHRODINGER_LICENSE_SERVERS')
+    if os.environ.get('SCHROD_LICENSE'):
+        return validate_license_servers(os.environ['SCHROD_LICENSE'], 'SCHROD_LICENSE')
+    return _project_license_servers
+
+
+def schrodinger_environment():
+    """License settings for Graft children only; never change the caller's env."""
+    import os
+    env = dict(os.environ)
+    servers = schrodinger_license_servers()
+    if servers is not None:
+        env['SCHRODINGER_LICENSE_SERVERS'] = servers
+    return env
 
 
 def _merge_combichem_project_keys(raw, section, base_output: Path):
@@ -145,6 +176,7 @@ def combichem_3d_settings(filename):
         'batch-size': 16, 'result-buffer-size': 16, 'result-buffer-seconds': 2., 'grace-seconds': 5., 'embed-timeout': 5,
         'prune-intermediates': False, 'filters': {}, 'site-candidates': {}, 'reference-mcs': None,
         'schrodinger': os.environ.get('SCHRODINGER','/home1/schrodinger/default'),
+        'schrodinger-license-servers': None,
         'infer-history': project_mode, 'inferred-parent-iteration': 1,
         'log-level': 'INFO', 'log-interval': 10.,
         'log-structures': 3,
@@ -167,6 +199,7 @@ def combichem_3d_settings(filename):
     if unknown:
         raise ValueError('Unknown combichem-3d settings: ' + ', '.join(sorted(unknown)))
     cfg = defaults | raw
+    cfg['schrodinger-license-servers'] = validate_license_servers(cfg['schrodinger-license-servers'])
     if cfg['generation-backend'] not in ('fragments', 'crem'):
         raise ValueError('generation-backend must be fragments or crem')
     if cfg['generation-backend']=='crem':
@@ -526,7 +559,7 @@ def amber_settings(config: dict[str, Any], base: Path) -> dict[str, Any]:
     prime_count = config.get('prime-gbsa-input-count', 50)
     if isinstance(prime_count, bool) or not isinstance(prime_count, int) or prime_count < 1:
         raise ValueError('prime-gbsa-input-count must be a positive integer')
-    settings = {'amber_gbsa_enabled': enabled, 'prime_gbsa_enabled': config.get('prime-gbsa', True),
+    settings = {'amber_gbsa_enabled': enabled, 'prime_gbsa_enabled': config.get('prime-gbsa', False),
                 'prime_gbsa_input_count': prime_count,
                 'use_slurm': use_slurm}
     time_limit = config.get('amber-slurm-time-limit', 3600)
@@ -1009,6 +1042,7 @@ def load_project_toml(path: str | Path) -> dict[str, Any]:
         **schrodinger_cpu_settings(config),
         **schrodinger_stage_hosts(config),
         "toml_file": filename,
+        "schrodinger_license_servers": validate_license_servers(config.get('schrodinger-license-servers')),
         "submission_schrodinger": submission_installation(config, base),
         "log_level": log_level(config),
         "project": project,

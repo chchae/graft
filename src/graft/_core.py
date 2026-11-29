@@ -166,9 +166,7 @@ def import_reference_poses_to_sqlite(
         run_command(
             [
                 structconvert,
-                "-imae",
                 reference_poses,
-                "-osd",
                 sdf_file,
             ],
             log_dir=Path(db_path).parent,
@@ -182,6 +180,7 @@ def import_reference_poses_to_sqlite(
         references = []
         seen_names = set()
         has_reference_cache = False
+        annotated_scores = dict(amber=0, prime=0, md=0)
 
         for index, mol in enumerate(supplier, start=1):
             if mol is None:
@@ -211,6 +210,9 @@ def import_reference_poses_to_sqlite(
                 )
             seen_names.add(name)
             has_reference_cache |= mol.HasProp('s_graft_reference_scores')
+            for stage in annotated_scores:
+                value = _first_float_property(mol, [f'r_graft_{stage}_gbsa_score'])
+                annotated_scores[stage] += value is not None and math.isfinite(value)
 
             smiles = Chem.MolToSmiles(
                 Chem.RemoveHs(mol),
@@ -283,6 +285,14 @@ def import_reference_poses_to_sqlite(
     print(f"Database            : {db_path}")
     print(f"Reference poses     : {reference_poses}")
     print(f"References inserted : {len(references)}")
+    print("Annotated GBSA scores: " + ", ".join(
+        f"{stage}={count}" for stage, count in annotated_scores.items()
+    ))
+    print("Reference score cache: " + (
+        "present; validating provenance and ensembles before reuse"
+        if has_reference_cache else
+        "absent; Amber/MD cache reuse unavailable (check reference-pose in TOML)"
+    ), flush=True)
     return bool(has_reference_cache)
 
 
@@ -4596,6 +4606,8 @@ def configure_project(project_toml, schrodinger=None, *, elite_mcs=None):
     args.mcs_energy_field = "auto"
     args.top_fraction = 0.10
 
+    from graft.config import set_schrodinger_license_servers
+    set_schrodinger_license_servers(cfg.get('schrodinger_license_servers'))
     from graft.project import initialize_project
     initialize_project(args)
 

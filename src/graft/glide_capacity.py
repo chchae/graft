@@ -3,7 +3,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from graft.config import SCHRODINGER_LICENSE_SERVERS, schrodinger_environment
+from graft.config import schrodinger_license_servers, schrodinger_environment
 
 
 def parse_license_status(text):
@@ -25,7 +25,11 @@ def parse_license_status(text):
 def license_capacity(suite):
     """Floor per server: two servers with two tokens each cannot fund one job."""
     values = []
-    for server in dict.fromkeys(SCHRODINGER_LICENSE_SERVERS.split(';')):
+    servers = schrodinger_license_servers()
+    if servers is None:
+        raise RuntimeError('Glide license capacity requires SCHROD_LICENSE, '
+                           'schrodinger-license-servers in TOML, or SCHRODINGER_LICENSE_SERVERS')
+    for server in dict.fromkeys(servers.split(';')):
         result = subprocess.run([str(Path(suite)/'internal/bin/lictool'), 'status', '--licsrv-hostport', server],
                                 check=True, capture_output=True, text=True, timeout=30,
                                 env=schrodinger_environment())

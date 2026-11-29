@@ -72,6 +72,18 @@ def test_md_gbsa_flag_defaults_to_false_and_loads_boolean(tmp_path, extra, enabl
     assert _core.load_project_toml(project)['md_gbsa_enabled'] is enabled
 
 
+@pytest.mark.parametrize('extra, enabled', [('', False), ('prime-gbsa = false\n', False),
+                                         ('prime-gbsa = true\n', True)])
+def test_prime_gbsa_flag_defaults_to_false_and_controls_driver_stages(tmp_path, extra, enabled):
+    project = tmp_path / 'project.toml'
+    project.write_text(PROJECT_TOML + extra)
+    settings = _core.load_project_toml(project)
+    assert settings['prime_gbsa_enabled'] is enabled
+    stages = driver.build_stages(False, False,
+                                 prime_gbsa_enabled=settings['prime_gbsa_enabled'])
+    assert any(name == 'prime_gbsa' for name, _ in stages) is enabled
+
+
 @pytest.mark.parametrize('value', ['"true"', '"false"', '1', '0', '1.0', '[]'])
 def test_md_gbsa_flag_rejects_non_booleans(tmp_path, value):
     project = tmp_path / 'project.toml'
@@ -166,7 +178,7 @@ def test_amber_input_count_must_cover_prime_input_count(tmp_path):
     from graft.config import amber_settings
     with pytest.raises(ValueError, match='amber-input-count must be >= prime-gbsa-input-count'):
         amber_settings({'out-dir': 'output', 'amber_gbsa': True,
-                        'amber-input-count': 100, 'prime-gbsa-input-count': 200}, tmp_path)
+                        'prime-gbsa': True, 'amber-input-count': 100, 'prime-gbsa-input-count': 200}, tmp_path)
 
 
 @pytest.mark.parametrize('extra', [
@@ -377,6 +389,9 @@ def test_driver_lock_is_created_in_output(tmp_path, monkeypatch):
     project.parent.mkdir()
     project.write_text(PROJECT_TOML.replace('out-dir = "output"', 'out-dir = "../output"'))
     config = _core.load_project_toml(project)
+    config['db_path'].parent.mkdir(parents=True)
+    with database.connect(config['db_path']) as conn:
+        _core.create_sqlite_schema(conn)
     monkeypatch.setattr(driver.c, "configure_project", lambda _: SimpleNamespace(**config))
     monkeypatch.setattr(driver, "build_stages", lambda *args: [])
     monkeypatch.setattr(driver, "choose_iteration", lambda *args: 1)

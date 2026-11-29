@@ -26,9 +26,11 @@ def report_pending(reason):
 
 
 def ssh(host, command, *, input=None, timeout=240):
-    from graft.config import SCHRODINGER_LICENSE_SERVERS
+    from graft.config import schrodinger_license_servers
     # Export in this SSH session only, including descendants of frozen helpers.
-    command = 'export SCHRODINGER_LICENSE_SERVERS='+shlex.quote(SCHRODINGER_LICENSE_SERVERS)+'; '+command
+    servers = schrodinger_license_servers()
+    if servers is not None:
+        command = 'export SCHRODINGER_LICENSE_SERVERS='+shlex.quote(servers)+'; '+command
     result = subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=15',host,command],
                             input=input,capture_output=True,text=True,timeout=timeout)
     if result.returncode:
@@ -72,22 +74,11 @@ def remote_jobs_batch(settings):
 def remote_call(settings, action, root, *extra):
     helper = settings['helper']
     if action == 'jobs' and Path(helper).name == 'prime_gbsa_local_native.py':
-        # Apply only the current read-only tree query to a frozen Prime helper.
-        # Its legacy adapter and journal inspection still run as saved. Never
-        # replace pinned scientific sources or route poll/verify through this.
-        source = Path(__file__).with_name('md_gbsa_native.py')
-        script = (
-            'import importlib, sys\n'
-            "scope = {'__name__': 'graft_readonly_query'}\n"
-            f'exec(compile({source.read_text()!r}, "<graft-readonly-query>", "exec"), scope)\n'
-            f'sys.path.insert(0, {str(Path(helper).parent)!r})\n'
-            "helper = importlib.import_module('prime_gbsa_local_native')\n"
-            "helper.native.native_rows = scope['native_rows']\n"
-            'helper.main()\n'
-        )
-        return ssh(settings['ssh_host'], shlex.join([
-            settings['suite']+'/run', 'python3', '-', 'jobs', root, *extra]),
-            input=script)
+        # Single registrations need the same independent read-only query as
+        # grouped registrations. A retired run may no longer contain its
+        # frozen helper; keep inspecting native jobs and surviving journals.
+        rows = remote_jobs_batch([dict(settings, root=str(root))])[0]
+        return 'GRAFT_MD='+json.dumps(rows)
     if action == 'jobs' and Path(helper).name == 'native.py':
         # Queue inspection must survive removal of an old run directory.
         # Stream only the read-only jobs action through the registered suite;

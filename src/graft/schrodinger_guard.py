@@ -29,9 +29,10 @@ def native_error_message(exc):
 
 def verify_submission_host(suite, host):
     """Read-only compatibility preflight before making a new native launch intent."""
+    from graft.config import schrodinger_environment
     executable = str(Path(suite)/'jsc')
     result = subprocess.run([executable,'hosts','list','--verbose'], check=True,
-                            capture_output=True,text=True,timeout=30)
+                            capture_output=True,text=True,timeout=30,env=schrodinger_environment())
     names = {entry.split(':',1)[0] for entry in host.split()}
     headers = list(re.finditer(r'^  (\S+:\d+)\s*$',result.stdout,re.M))
     found = set()
@@ -43,7 +44,7 @@ def verify_submission_host(suite, host):
         found.update(matching)
         server = header[1]
         info = subprocess.run([executable,'server-info',server],check=True,
-                              capture_output=True,text=True,timeout=30).stdout
+                              capture_output=True,text=True,timeout=30,env=schrodinger_environment()).stdout
         versions = {key:tuple(map(int,value.split('.'))) for key,value in
                     re.findall(r'(Server|Client) API version:\s+v([0-9.]+)',info)}
         if set(versions) != {'Server','Client'}:
@@ -57,9 +58,11 @@ def verify_submission_host(suite, host):
 
 
 def job_details(suite, job_id, directory=None):
+    from graft.config import schrodinger_environment
     try:
         result = subprocess.run([str(Path(suite) / 'jsc'), 'info', '--json', '--tree', job_id],
-                                cwd=directory, check=True, capture_output=True, text=True, timeout=30)
+                                cwd=directory, check=True, capture_output=True, text=True, timeout=30,
+                                env=schrodinger_environment())
         rows = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
     except (subprocess.SubprocessError, OSError, ValueError) as exc:
         raise JobStatusUnavailable(f'JobServer query for {job_id} unavailable: {native_error_message(exc)}') from exc
@@ -81,8 +84,9 @@ def job_kind(job):
 
 
 def _local_active_jobs(suite):
+    from graft.config import schrodinger_environment
     result = subprocess.run([str(Path(suite) / 'jsc'), 'list', '--id-only'],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=30,env=schrodinger_environment())
     if getattr(result, 'returncode', 0):
         message = (result.stdout + result.stderr).strip()
         if result.returncode == 1 and message == 'No jobs matching your search criteria were found.':
@@ -228,6 +232,12 @@ def submission_guard(suite, stage, *, md_controller=False):
                     (stage == 'prime_gbsa' and not md_controller and
                      j.get('graft_md_remote') and job_kind(j) == 'prime_gbsa')]
             if live:
+                uncertain = next((job for job in live if job.get('status') == 'UNCERTAIN'), None)
+                if uncertain:
+                    raise SubmissionBlocked(
+                        f"{job_kind(uncertain)} completion remains uncertain: {uncertain['jobId']}; "
+                        f"{uncertain.get('graft_status_error', 'saved launch requires reconciliation')}; "
+                        f"journal={uncertain.get('graft_status_journal', 'unknown')}")
                 raise SubmissionBlocked(f"{job_kind(live[0])} still active in JobServer: " +
                                         ', '.join(j['jobId'] for j in live))
             # Consumers may reuse this fresh snapshot while holding the mutex;

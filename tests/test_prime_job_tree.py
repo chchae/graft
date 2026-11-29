@@ -35,17 +35,19 @@ def test_missing_parent_still_blocks_after_complete_tree_query(monkeypatch, quer
         query(Path('/suite'), 'parent')
 
 
-def test_frozen_prime_jobs_use_current_query_and_preserve_journals(tmp_path, monkeypatch):
+@pytest.mark.parametrize('helper_present', [False, True])
+def test_frozen_prime_jobs_use_current_query_and_preserve_journals(tmp_path, monkeypatch, helper_present):
     root = tmp_path/'frozen'
     root.mkdir()
     suite = tmp_path/'suite'
     suite.mkdir()
     identity = 'c65d4f1c-e264-11f1-b29f-5e18d0b893d6'
-    for name in ('md_gbsa_native.py', 'md_gbsa_jobcontrol.py', 'prime_gbsa_local_native.py'):
-        shutil.copy2(Path(native.__file__).with_name(name), root/name)
-    # Reproduce the historical helper: parent absent unless --tree is requested.
-    path = root/'md_gbsa_native.py'
-    path.write_text(path.read_text().replace("'--json', '--tree', job_id", "'--json', job_id"))
+    if helper_present:
+        for name in ('md_gbsa_native.py', 'md_gbsa_jobcontrol.py', 'prime_gbsa_local_native.py'):
+            shutil.copy2(Path(native.__file__).with_name(name), root/name)
+        # Reproduce the historical helper: parent absent unless --tree is requested.
+        path = root/'md_gbsa_native.py'
+        path.write_text(path.read_text().replace("'--json', '--tree', job_id", "'--json', job_id"))
     (root/'prime').mkdir()
     native.save(root/'prime/prime.job.json', dict(job_id=identity, command=[str(suite/'prime_mmgbsa')]))
     # Keep uncertain reservations visible alongside known running children.
@@ -74,7 +76,7 @@ else:
     def ssh(host, command, **kwargs):
         calls.append((host, command, kwargs))
         argv = shlex.split(command)
-        assert argv[:4] == [str(suite/'run'), 'python3', '-', 'jobs']
+        assert argv == [str(suite/'run'), 'python3', '-']
         result = subprocess.run([sys.executable, *argv[2:]], input=kwargs['input'],
                                 capture_output=True, text=True, check=True,
                                 env=dict(os.environ, SCHRODINGER=str(suite), PYTHONDONTWRITEBYTECODE='1'))

@@ -357,6 +357,36 @@ def test_uncached_or_invalid_input_finishes_pending_marker_without_claiming_work
     assert all(r['md_gbsa_score'] is None for r in database.reference_score_records(args.db_path))
 
 
+@pytest.mark.parametrize('annotated', [False, True])
+def test_fresh_import_reports_actual_source_and_annotation_availability(tmp_path, monkeypatch, capsys, annotated):
+    from rdkit import Chem
+    from graft.chemistry import descriptors
+
+    suite = tmp_path/'suite'
+    (suite/'utilities').mkdir(parents=True)
+    (suite/'utilities/structconvert').touch()
+    source = tmp_path/'references.maegz'
+    mol = Chem.MolFromSmiles('CC')
+    if annotated:
+        mol.SetProp('s_graft_reference_scores', '{}')
+        for stage in ('amber', 'prime', 'md'):
+            mol.SetDoubleProp(f'r_graft_{stage}_gbsa_score', -20.)
+    monkeypatch.setattr(_core, 'run_command', lambda *a, **kw: None)
+    monkeypatch.setattr(Chem, 'SDMolSupplier', lambda *a, **kw: [mol])
+    monkeypatch.setattr(descriptors, 'store_reference_descriptors', lambda *a: None)
+    path = tmp_path/'new.sqlite'
+    assert _core.import_reference_poses_to_sqlite(path, source, suite) is annotated
+    assert database.reference_cache_import_pending(path) is annotated
+    output = capsys.readouterr().out
+    assert str(source) in output
+    count = int(annotated)
+    assert f'Annotated GBSA scores: amber={count}, prime={count}, md={count}' in output
+    assert ('present; validating' if annotated else 'absent; Amber/MD cache reuse unavailable') in output
+    # Reporting annotations must not bypass provenance/ensemble validation.
+    assert all(r['amber_gbsa_score'] is None and r['md_gbsa_score'] is None
+               for r in database.reference_score_records(path))
+
+
 def test_generated_amber_rebuilds_default_receptor_after_reference_cache_skip(args,monkeypatch):
     from graft import amber_gbsa
     from graft.stages import amber_gbsa as stage

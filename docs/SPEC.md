@@ -1,5 +1,118 @@
 # Graft specification
 
+## Configurable Schrödinger license servers (2026-11-29)
+
+**Confirmed user request:** remove license-server addresses from package source;
+allow environment variables and TOML. The user explicitly selected precedence:
+nonempty `SCHRODINGER_LICENSE_SERVERS` first, then nonempty `SCHROD_LICENSE`,
+then `schrodinger-license-servers` in TOML. Values are ordered semicolon-separated
+server lists; reject invalid TOML types, empty entries, whitespace inside server
+entries and embedded NUL/newline characters. An omitted TOML option is unset.
+This supersedes the earlier mandatory hardcoded virusgpu1/atlas preference.
+
+**Implementation:** configuration remains in config.py. Pure TOML loaders expose
+and validate the option; process startup applies it before reference/native I/O.
+The process-local project option is also visible to I/O threads, without changing
+os.environ. Child environments and SSH sessions receive the selected native
+SCHRODINGER_LICENSE_SERVERS value, including generated Glide query clients and
+frozen MD/Prime helpers. Glide's capacity query uses the same ordered list,
+deduplicates servers and keeps per-server token flooring. No configured address
+means native default discovery is unchanged; capacity checks require an explicit
+list and fail closed rather than guessing a server or capacity. Installed 2026-1
+lictool status --help confirmed --licsrv-hostport and its discovery behavior.
+
+The current EGFR CReM project's former server order is explicit in its TOML,
+with both environment variables taking precedence. Standalone combichem accepts
+the same option and excludes it from scientific restart signatures. Native
+commands, protocols, frozen scientific helpers, JobIds, results and submitted
+jobs are preserved. Already-running controllers retain their loaded settings;
+restart them to use edited TOML or environment values. No global shell, server,
+license file or native job was changed by this development work.
+
+**Verification:** full suite 3,245 passed, eight skipped; compileall, package/CLI
+imports and scoped diff checks passed. Regressions cover all source precedence
+combinations, TOML application before native initialization, thread/subprocess
+and remote-shell propagation, parent-environment isolation, invalid lists,
+per-server capacity flooring and unchanged scientific recovery. No actual
+license checkout or scientific calculation was submitted; existing fork-related
+deprecation warnings remain.
+
+## Query a single retired Prime run without its helper (2026-11-29)
+
+**Observed bug:** a single Prime-local registration used `remote_call('jobs')`,
+which imported the saved `prime_gbsa_local_native` module. After its run/helper
+was removed this raised `ModuleNotFoundError` and blocked unrelated LigPrep
+completion. Multiple registrations already used the independent grouped query.
+
+**Repair:** route that single Prime-local jobs action through the same read-only
+query with one settings entry, preserving its response format, supplied root,
+global modern/legacy listings, saved journals and uncertain reservations.
+Scientific poll/verify/retry/check actions still use frozen helpers. No registry,
+DB, native job or scientific result is removed or reset. Missing native records
+and query failures retain their existing uncertainty/failure safeguards.
+
+**Verification:** 119 affected query/guard/driver/Prime-local tests passed,
+including subprocess execution without any frozen helper modules, full nested
+trees, uncertain pool intents and unchanged frozen scientific actions.
+Compileall, package/CLI imports and scoped diff checks passed. These checks
+validate status/recovery plumbing, not scientific calculations. A real read-only
+singleton query for the registered `primer` root
+`graft-prime-5bc475a028e946ea9851286cb3dcfddd` succeeded and returned an empty
+active/reservation list without importing the missing module.
+
+## Prime GBSA disabled by default (2026-11-29)
+
+**Confirmed user request:** omitting `prime-gbsa` must disable new Prime GBSA
+calculations. The TOML loader now defaults to false; explicit true enables them
+and explicit false disables them. This supersedes the previous true default.
+Saved submissions/running claims retain their existing recovery safeguards;
+no submitted job is cancelled, reset or deleted by this default change.
+Annotated reference score imports and post-MD Prime settings are unchanged.
+
+## Missing historical Prime records during LigPrep completion (2026-11-28)
+
+**Observed cause:** two registered historical Prime roots still contain saved
+JobIds, but their legacy JobControl DB files are absent on `prime` (currently
+reporting `primer.local`). A read-only legacy active listing reported no active
+jobs; this alone does not certify the saved jobs as complete. The grouped query
+previously raised from the saved-root lookup, blocking unrelated LigPrep stage
+completion before it could filter jobs by launch directory.
+
+**Repair:** after successfully verifying the global active listings, represent
+an explicitly missing saved legacy parent/child record as an `UNCERTAIN` Prime
+reservation, retaining the saved parent JobId, launch directory, journal path
+and missing identity. Unrelated stage completion can inspect that scope; new
+Glide/Prime submissions remain fenced. Missing records from the global active
+listing, other lookup errors and corrupt journals still fail closed. No saved
+record is removed, no native completion is inferred, and no science changes.
+
+**Verification:** 117 affected query/guard/driver/legacy-JobControl/Prime-local
+tests passed, including missing parents/children, unrelated LigPrep completion,
+retained submission fences and other query errors. Compileall, package/CLI
+imports and scoped diff checks passed. A real read-only grouped query returned
+the saved `prime-0-6b002d69` and `prime-0-6b00478b` as scoped `UNCERTAIN`
+reservations without a traceback. Historical uncertainty still requires
+reconciliation; this repair does not retire jobs.
+
+## EGFR CReM reference input diagnosis (2026-11-28)
+
+**Observed cause:** the current `examples/egfr-crem/egfr.toml` selected
+`../egfr-input/egfr-ligands-docked.maegz`, an unannotated input containing Glide
+scores only. The 24 annotated references remained in `egfr-crem-00/input`.
+Copy that annotated MAEGZ into the current project's own `input` directory and
+select it explicitly in TOML. Initialization now reports the selected path,
+finite annotated score counts and cache availability. Compatibility and
+ensemble validation are unchanged; no scientific requirement is relaxed.
+
+**Verification:** a separate fresh SQLite DB imported all 24 Glide scores,
+72 exact Amber/Prime/MD energies and 24 complete MD ensembles, with no reference
+work pending. Unknown Amber context remained unknown. The 58 focused reference
+and project-boundary tests, compileall and package/CLI imports passed. Existing
+running-state DB rows and jobs were not replaced or reset. These checks validate
+storage/reuse, not scientific energy accuracy. Existing DBs do not automatically
+backfill after changing the reference path; the corrected input applies to fresh
+initialization.
+
 ## Prime server SSH alias primer (2026-11-24)
 
 **Confirmed user request:** rename the program's Prime host to `primer` in source
@@ -4652,7 +4765,7 @@ iteration scaffolds remain unchanged. Apply this policy only to new snapshots.
 
 **Confirmed user request:** support strict boolean `amber-gbsa = false` and
 `prime-gbsa = false`, and select elites using Glide when Prime is disabled.
-Prime defaults to true. `amber-gbsa` aliases `amber_gbsa` and the legacy
+Prime defaults to false; enable new calculations explicitly with `prime-gbsa = true` (2026-11-29 user request). `amber-gbsa` aliases `amber_gbsa` and the legacy
 `amber-gbsa-enabled`; conflicting aliases are errors. `md-gbsa=true` requires
 Prime enabled for new MD work; the current combichem project disables MD too.
 

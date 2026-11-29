@@ -9,6 +9,30 @@ Test commands, session isolation and optional dependencies are documented in
 Existing calculation outputs and submitted jobs are not migrated by the rename;
 review saved helpers, metadata and submission locks before resuming an older run.
 
+## Schrödinger license servers
+
+Graft uses the first nonempty setting in this order:
+`SCHRODINGER_LICENSE_SERVERS`, `SCHROD_LICENSE`, then the TOML key
+`schrodinger-license-servers`. Use an ordered, semicolon-separated server list:
+
+```bash
+export SCHRODINGER_LICENSE_SERVERS='license-a:53000;license-b:53000'
+# Alternatively, when SCHRODINGER_LICENSE_SERVERS is unset:
+export SCHROD_LICENSE='license-a:53000;license-b:53000'
+```
+
+```toml
+# Used when both environment variables are unset or empty.
+schrodinger-license-servers = "license-a:53000;license-b:53000"
+```
+
+The same selected list reaches local children, remote Glide/Prime/MD commands
+and Glide capacity checks, without changing the parent environment or submitted
+jobs. No license server addresses are built into the package. Without a setting,
+native programs retain their installed discovery behavior; Glide capacity checks
+require an explicit list and withhold admission when it cannot be verified.
+Restart the local Graft controller to load changes to its TOML or environment.
+
 ## Confirmed calculation naming (2026-10-21)
 
 The user requested fresh projects and waived compatibility with prior work for
@@ -500,7 +524,9 @@ SQLite. MM-GBSA waits until generation reaches `target-count` and no compounds
 remain in generation, synthetic screening, LigPrep or Glide states. A tail
 timeout leaves Glide work pending and does not release MM-GBSA. Terminal
 failures count as processed; retryable upstream failures continue to block it.
-Once docking and enabled Amber screening finish, the worker ranks by Amber score
+Prime GBSA defaults to disabled; set `prime-gbsa = true` to enable new calculations.
+Saved submissions still undergo recovery when the option is disabled.
+Once docking and enabled Amber screening finish, the enabled worker ranks by Amber score
 (or by docking score when Amber is disabled), selects the final `prime-gbsa-input-count` compounds,
 and calculates only eligible compounds without an existing GBSA score. Completed
 GBSA compounds still occupy their positions in the selected ranking. Readiness, selection and claiming

@@ -15,6 +15,14 @@ TERMINAL = {'DONE', 'FAILED', 'STOPPED', 'CANCELED'}
 LEGACY = r'[A-Za-z0-9_.-]+-[0-9]+-[0-9a-fA-F]{8}'
 
 
+class LegacyJobRecordMissing(RuntimeError):
+    """A saved native identity has lost its legacy DB record, not its ownership."""
+
+    def __init__(self, identity):
+        self.identity = identity
+        super().__init__(f'Legacy JobControl record missing: {identity}; completion remains uncertain')
+
+
 class Query:
     def __init__(self):
         self.pool = ThreadPoolExecutor(max_workers=4)
@@ -42,7 +50,13 @@ class Query:
                 if jid in seen:
                     raise RuntimeError('Repeated legacy job identity')
                 seen.add(jid)
-                job = jobcontrol.Job(jid)
+                try:
+                    job = jobcontrol.Job(jid)
+                except RuntimeError as exc:
+                    message = str(exc)
+                    if message.startswith('MMJOB:') and 'No such file or directory in opening file ' in message:
+                        raise LegacyJobRecordMissing(jid) from exc
+                    raise
                 if job.JobId != jid or parent and job.ParentJobId not in ('', None, parent):
                     raise RuntimeError('Legacy job identity mismatch')
                 complete = job.isComplete() and job.Status == 'completed'
@@ -137,9 +151,18 @@ class Query:
                 rows.append(dict(jobId='uncertain:'+str(path), status='UNCERTAIN', jobName='prime_mmgbsa'))
             else:
                 saved_suite = str(Path(record['command'][0]).parent) if record.get('command') else suite
-                futures.append(self.tree(saved_suite, identity))
-        for future in futures:
-            rows.extend(r for r in future.result() if r['status'] not in TERMINAL)
+                futures.append((path, identity, self.tree(saved_suite, identity)))
+        for path, identity, future in futures:
+            try:
+                rows.extend(r for r in future.result() if r['status'] not in TERMINAL)
+            except LegacyJobRecordMissing as exc:
+                # Global active listings were still verified above. Retain this
+                # saved reservation, including its launch scope, so unrelated
+                # stage completion can proceed without permitting new native
+                # submissions or certifying the missing parent/child as done.
+                rows.append(dict(jobId=identity, status='UNCERTAIN', jobName='prime_mmgbsa',
+                    spec=dict(launchParams=dict(launchDirectory=str(path.parent))),
+                    graft_status_error=str(exc), graft_status_journal=str(path)))
         for path in root.glob('pools/*/request.json'):
             if not (path.parent/'prime/prime.job.json').exists():
                 rows.append(dict(jobId='uncertain:'+str(path), status='UNCERTAIN', jobName='prime_mmgbsa'))

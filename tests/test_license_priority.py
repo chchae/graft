@@ -6,17 +6,126 @@ import shlex
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from graft import _core, driver, glide_recovery, ligprep_recovery, md_gbsa, schrodinger_retry
-from graft.config import SCHRODINGER_LICENSE_SERVERS, schrodinger_environment
+from graft import config, glide_capacity, glide_local
+from graft.config import schrodinger_environment
 from graft.stages import _logging
+
+TEST_LICENSE_SERVERS = 'preferred.example:53000;fallback.example:53000'
+
+
+@pytest.fixture
+def license_options(monkeypatch):
+    monkeypatch.setattr(config, '_project_license_servers', None)
+    monkeypatch.delenv('SCHROD_LICENSE', raising=False)
+    monkeypatch.delenv('SCHRODINGER_LICENSE_SERVERS', raising=False)
+
+
+@pytest.mark.parametrize('alias,project,vendor,expected', [
+    ('env:1', 'project:2', 'vendor:3', 'vendor:3'),
+    (None, 'project:2', 'vendor:3', 'vendor:3'),
+    ('env:1', 'project:2', None, 'env:1'),
+    (None, 'project:2', None, 'project:2'),
+    (None, None, 'vendor:3', 'vendor:3'),
+    (None, None, None, None),
+])
+def test_license_source_precedence_and_parent_isolation(license_options, monkeypatch,
+                                                       alias, project, vendor, expected):
+    for name, value in (('SCHROD_LICENSE', alias), ('SCHRODINGER_LICENSE_SERVERS', vendor)):
+        if value is not None:
+            monkeypatch.setenv(name, value)
+    before = dict(os.environ)
+    config.set_schrodinger_license_servers(project)
+    assert config.schrodinger_license_servers() == expected
+    assert schrodinger_environment().get('SCHRODINGER_LICENSE_SERVERS') == expected
+    assert dict(os.environ) == before
+    # I/O threads must retain the project's option without changing os.environ.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert pool.submit(schrodinger_environment).result().get('SCHRODINGER_LICENSE_SERVERS') == expected
+
+
+@pytest.mark.parametrize('value', [True, 12, [], '', 'a:1;;b:2', 'a:1\nb:2', 'a:1;', 'a:1\0'])
+def test_license_option_rejects_invalid_server_lists(license_options, value):
+    with pytest.raises(ValueError, match='schrodinger-license-servers'):
+        config.set_schrodinger_license_servers(value)
+
+
+def test_toml_option_is_loaded_purely_and_applied_before_initialization(license_options, tmp_path, monkeypatch):
+    from test_project_config import PROJECT_TOML
+    from graft import project
+    path = tmp_path/'project.toml'
+    path.write_text(PROJECT_TOML+'schrodinger-license-servers = " first:1 ; second:2 "\n')
+    before = dict(os.environ)
+    settings = config.load_project_toml(path)
+    assert settings['schrodinger_license_servers'] == 'first:1;second:2'
+    assert config.schrodinger_license_servers() is None  # Loading alone has no runtime effects.
+    calls = []
+    monkeypatch.setattr(project, 'initialize_project', lambda args:
+        calls.append(schrodinger_environment()['SCHRODINGER_LICENSE_SERVERS']))
+    _core.configure_project(path, tmp_path/'suite')
+    assert calls == ['first:1;second:2']
+    assert dict(os.environ) == before
+    # Loading another project must not inherit the previous project's option.
+    path.write_text(PROJECT_TOML)
+    monkeypatch.setattr(project, 'initialize_project', lambda args: None)
+    _core.configure_project(path, tmp_path/'suite')
+    assert config.schrodinger_license_servers() is None
+
+
+def test_no_override_leaves_remote_license_discovery_unchanged(license_options, monkeypatch):
+    calls = []
+    monkeypatch.setattr(subprocess, 'run', lambda cmd, **kw:
+        calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, 'ok', ''))
+    md_gbsa.ssh('remote', 'existing command')
+    assert calls[0][-1] == 'existing command'
+    settings = dict(remote_suite='/suite', host='remote')
+    command = glide_local.remote_command(settings, 'jsc', ['list'], '/')[-1]
+    assert 'SCHRODINGER_LICENSE_SERVERS' not in command
+    with pytest.raises(RuntimeError, match='Glide license capacity requires'):
+        glide_capacity.license_capacity('/suite')
+    assert len(calls) == 1  # No guessed server or native query when capacity is unknown.
+
+
+@pytest.mark.parametrize('source', ['env', 'toml'])
+def test_remote_shell_uses_selected_licenses_for_both_transports(license_options, monkeypatch, source):
+    if source == 'env':
+        monkeypatch.setenv('SCHROD_LICENSE', TEST_LICENSE_SERVERS)
+    else:
+        config.set_schrodinger_license_servers(TEST_LICENSE_SERVERS)
+    real_run = subprocess.run
+    monkeypatch.setattr(subprocess, 'run', lambda cmd, **kw: real_run(['bash', '-c', cmd[-1]], **kw))
+    command = shlex.join([sys.executable, '-c', 'import os; print(os.environ["SCHRODINGER_LICENSE_SERVERS"])'])
+    assert md_gbsa.ssh('unused', command).strip() == TEST_LICENSE_SERVERS
+    # Exercise the actual quoted Glide SSH export, replacing only its executable.
+    remote = glide_local.remote_command(dict(remote_suite='/suite', host='unused'), 'jsc', ['list'], '/')[-1]
+    exports = remote.split('; cd ', 1)[0]
+    result = real_run(['bash', '-c', exports+'; '+command], check=True, capture_output=True, text=True)
+    assert result.stdout.strip() == TEST_LICENSE_SERVERS
+
+
+def test_capacity_queries_configured_servers_in_order_without_combining_tokens(license_options, monkeypatch):
+    config.set_schrodinger_license_servers('first:1;second:2;first:1')
+    calls = []
+    text = ('Users of GLIDE_MAIN: (Total of 10 licenses issued; Total of 0 licenses in use; Total of 10 licenses available)\n'
+            'Users of GLIDE_SP_DOCKING: (Total of 2 licenses issued; Total of 0 licenses in use; Total of 2 licenses available)\n')
+    def run(command, **kwargs):
+        calls.append(command)
+        assert kwargs['env']['SCHRODINGER_LICENSE_SERVERS'] == 'first:1;second:2;first:1'
+        return subprocess.CompletedProcess(command, 0, text, '')
+    monkeypatch.setattr(subprocess, 'run', run)
+    assert glide_capacity.license_capacity('/suite') == dict(total=0, available=0)
+    assert [command[-1] for command in calls] == ['first:1', 'second:2']
 
 
 @pytest.fixture
 def parent_env(monkeypatch):
-    monkeypatch.setenv('SCHRODINGER_LICENSE_SERVERS','atlas:53000;virusgpu1:53000')
+    monkeypatch.setattr(config, '_project_license_servers', None)
+    monkeypatch.setenv('SCHROD_LICENSE', 'other.example:53000')
+    monkeypatch.setenv('SCHRODINGER_LICENSE_SERVERS', TEST_LICENSE_SERVERS)
     monkeypatch.setenv('GRAFT_TEST_ENV_SENTINEL','retained')
     return {k:v for k,v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}
 
@@ -30,13 +139,13 @@ def probe_script(output):
 
 
 def check_probe(path,parent_env):
-    assert json.loads(path.read_text())==dict(priority=SCHRODINGER_LICENSE_SERVERS,sentinel='retained')
+    assert json.loads(path.read_text())==dict(priority=TEST_LICENSE_SERVERS,sentinel='retained')
     assert {k:v for k,v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}==parent_env
 
 
 def test_environment_is_copied_without_import_or_parent_mutation(parent_env):
     child=schrodinger_environment()
-    assert child['SCHRODINGER_LICENSE_SERVERS']==SCHRODINGER_LICENSE_SERVERS
+    assert child['SCHRODINGER_LICENSE_SERVERS']==TEST_LICENSE_SERVERS
     child['GRAFT_TEST_ENV_SENTINEL']='changed child'
     assert {k:v for k,v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}==parent_env
 
@@ -115,5 +224,5 @@ def test_ssh_stdin_is_preserved_for_streamed_readonly_helpers(monkeypatch,parent
     monkeypatch.setattr(subprocess,'run',lambda cmd,**kwargs:real_run(['bash','-c',cmd[-1]],**kwargs))
     result=md_gbsa.ssh('unused-host',shlex.join([sys.executable,'-']),input=(
         'import os; print(os.environ["SCHRODINGER_LICENSE_SERVERS"])\n'))
-    assert result.strip()==SCHRODINGER_LICENSE_SERVERS
+    assert result.strip()==TEST_LICENSE_SERVERS
     assert {k:v for k,v in os.environ.items() if k != "PYTEST_CURRENT_TEST"}==parent_env

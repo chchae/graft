@@ -327,7 +327,7 @@ def test_environment_activates_conda_and_limits_native_threads():
 @pytest.mark.parametrize('key,value',[('amber-cpus',True),('amber-cpus',0),('amber-keep-count',100),
                                      ('amber-remote-env','env'),('amber-ssh-host','-bad')])
 def test_config_validation(tmp_path,key,value):
-    config={'out-dir':'output','amber-gbsa-enabled':True,'prime-gbsa-input-count':200,key:value}
+    config={'out-dir':'output','amber-gbsa-enabled':True,'prime-gbsa':True,'prime-gbsa-input-count':200,key:value}
     with pytest.raises(ValueError):amber_settings(config,tmp_path)
 
 

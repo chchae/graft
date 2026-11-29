@@ -31,7 +31,8 @@ def project(tmp_path):
 @pytest.mark.parametrize('key', ['amber-gbsa','amber_gbsa','amber-gbsa-enabled'])
 def test_amber_alias_and_prime_default(key,tmp_path):
     assert amber_settings({key:True,'out-dir':'output'},tmp_path)['amber_gbsa_enabled']
-    assert amber_settings({'out-dir':'output'},tmp_path)['prime_gbsa_enabled']
+    assert not amber_settings({'out-dir':'output'},tmp_path)['prime_gbsa_enabled']
+    assert amber_settings({'prime-gbsa':True,'out-dir':'output'},tmp_path)['prime_gbsa_enabled']
     assert not amber_settings({'prime-gbsa':False,'out-dir':'output'},tmp_path)['prime_gbsa_enabled']
 
 
