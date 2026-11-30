@@ -230,12 +230,17 @@ def import_reference_poses_to_sqlite(
             )
 
             prime_gbsa_score = _first_float_property(mol, [
+                'r_graft_prime_gbsa_score',
                 'r_psp_MMGBSA_dG_Bind', 'r_psp_MMGBSA_dG_Bind(NS)', 'prime_gbsa_score',
             ])
             if prime_gbsa_score is not None and not math.isfinite(prime_gbsa_score):
                 prime_gbsa_score = None
+            amber_gbsa_score = _first_float_property(mol, ['r_graft_amber_gbsa_score', 'amber_gbsa_score'])
+            md_gbsa_score = _first_float_property(mol, ['r_graft_md_gbsa_score', 'md_gbsa_score'])
+            amber_gbsa_score = amber_gbsa_score if amber_gbsa_score is not None and math.isfinite(amber_gbsa_score) else None
+            md_gbsa_score = md_gbsa_score if md_gbsa_score is not None and math.isfinite(md_gbsa_score) else None
             references.append(
-                (name, smiles, 0, dg_exp, docking_score, prime_gbsa_score)
+                (name, smiles, 0, dg_exp, docking_score, prime_gbsa_score, amber_gbsa_score, md_gbsa_score)
             )
 
     if not references:
@@ -250,21 +255,8 @@ def import_reference_poses_to_sqlite(
         conn.execute("PRAGMA foreign_keys = ON")
         create_sqlite_schema(conn)
         ensure_schema_columns(conn)
-        conn.executemany(
-            """
-            INSERT INTO compound (
-                name,
-                smiles,
-                iteration,
-                dG_exp,
-                docking_score,
-                prime_gbsa_score,
-                state
-            )
-            VALUES (?, ?, ?, ?, ?, ?, 'reference')
-            """,
-            references,
-        )
+        from graft.database import insert_reference_compounds
+        insert_reference_compounds(conn, references)
         if has_reference_cache:
             from graft.database import mark_reference_cache_import
             mark_reference_cache_import(conn)
@@ -291,7 +283,7 @@ def import_reference_poses_to_sqlite(
     print("Reference score cache: " + (
         "present; validating provenance and ensembles before reuse"
         if has_reference_cache else
-        "absent; Amber/MD cache reuse unavailable (check reference-pose in TOML)"
+        "absent; scalar scores imported when present; no validated MD ensemble cache"
     ), flush=True)
     return bool(has_reference_cache)
 

@@ -1,5 +1,42 @@
 # Graft Development Handoff
 
+## Supplied reference energies independent of calculation settings (2026-11-30)
+
+The user explicitly requested code-level score import regardless of
+`md-gbsa-local-compute`, superseding the earlier configuration-only repair.
+Initial structure import now stores finite supplied Amber/Prime/MD scalar
+energies directly, with or without cache metadata. SQL insertion lives in
+database.py. Scalar import leaves state=reference and creates no MD result or
+selection. Full cache ensembles use their saved protocol/context and selection,
+independent of current execution settings; identity/signature/target and ensemble
+integrity checks remain. Original provenance is retained. Existing live projects
+are not backfilled and native jobs/results are preserved. SPEC and REBUILD_PROMPT
+record the revised requirement. These changes concern input storage/reuse, not
+validation of scientific energy accuracy.
+
+Verification: 213 affected tests passed; full suite 3,252 passed, eight skipped
+(existing multiprocessing fork deprecation warnings). Compileall, package/CLI
+imports and scoped diff checks passed. Actual EGFR reference inputs restored
+72 exact energies and 24 complete ensembles into separate fresh DBs for both
+local-compute false and true. No production DB or native jobs were modified.
+
+## EGFR CReM annotated MD import configuration (2026-11-30)
+
+The selected input contains all 24 annotated reference score sets. The current
+TOML had commented out `md-gbsa-local-compute = true`, activating the false
+default and a different post-MD Prime protocol/suite. Cache validation correctly
+rejected MD and, with MD enabled, Prime reuse. Amber imported successfully.
+Explicitly enable the saved local Prime path and select the existing
+project-owned annotated input. Do not relax validation or change package defaults.
+
+An isolated fresh initialization restored all 72 energies exactly and 24 full
+MD ensembles, preserving unknown Amber context and leaving no pending reference
+Prime/MD work. The 46 reference-cache/Prime tests passed. The live DB already
+contains claimed MD work; no live rows, selections or native jobs were changed.
+The correction applies to fresh initialization, not live backfill, and verifies
+storage/reuse rather than scientific accuracy. No REBUILD_PROMPT requirement
+changes are needed.
+
 ## Configurable Schrödinger license servers (2026-11-29)
 
 **Confirmed user request:** remove license-server addresses from package source;

@@ -1,5 +1,47 @@
 # Graft specification
 
+## Import supplied reference energies independently of calculation settings (2026-11-30)
+
+**Confirmed user requirement:** when reference poses contain Amber, Prime or
+MD-GBSA scores, store those scores in SQLite regardless of
+`md-gbsa-local-compute`. Fresh reference import reads finite
+`r_graft_{amber,prime,md}_gbsa_score` properties (with plain score-name aliases
+and existing Prime aliases) without requiring cache metadata, stage enablement,
+current backend or matching current calculation settings. Nonfinite values
+remain unscored. This supersedes the earlier current-context restrictions for
+importing supplied reference energies; it does not change new calculations.
+
+Complete cached MD ensembles are validated under their saved protocol/context
+and selection, including when MD is enabled with different TOML settings.
+Preserve original provenance rather than certifying current settings. Retain
+cache identity, pose/source signatures, target compatibility, finite statistics,
+complete unique frames and atomic fresh/unclaimed DB safeguards. A scalar alone
+does not create an ensemble, selection or MD-complete state. Existing live DBs,
+scores, frozen jobs and native identities are not overwritten or backfilled.
+
+**Verification:** 213 affected regressions passed; full suite: 3,252 passed,
+eight skipped. Syntax/import and scoped whitespace checks passed. Separate fresh
+DBs using the actual EGFR input restored all 72 exact energies and 24 complete
+ensembles with local-compute false and true. No production DB or job changes;
+these are storage/recovery checks, not scientific calculation validation.
+
+## EGFR CReM annotated MD import configuration (2026-11-30)
+
+**Observed cause:** the selected reference input contains all 24 annotated
+Amber/Prime/MD scores, but `md-gbsa-local-compute = true` was commented out in
+the current EGFR CReM TOML. Its actual default is false. The saved ensembles use
+post-MD local Prime REAL_MIN, flexdist 6.0 and residue flexibility, so current
+MD context validation correctly rejected them. Amber imported; Prime was also
+ineligible for cache reuse with MD enabled and was recalculated.
+
+**Configuration repair:** explicitly enable the matching post-MD local Prime
+path and select the existing project-owned annotated input. Preserve all cache
+validation and the false package default. An isolated fresh DB restored all
+72 exact energies and 24 complete ensembles with no pending reference Prime/MD
+work; 46 reference-cache/Prime tests passed. Existing live reference rows/jobs
+were not changed: an already claimed DB cannot be backfilled by this correction.
+This verifies storage/reuse, not scientific accuracy. No requirement changes.
+
 ## Configurable Schrödinger license servers (2026-11-29)
 
 **Confirmed user request:** remove license-server addresses from package source;

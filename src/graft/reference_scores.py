@@ -212,32 +212,23 @@ def restore(args):
     if not records:
         database.finish_reference_cache_import(args.db_path)
         return 0
-    # Amber can be reused independently. With MD enabled, Prime reuse requires
-    # the whole requested MD selection, since cached scores contain no optimized
-    # Prime complexes from which to start a different MD protocol.
+    # Reference energies are supplied data, independent of new-work settings.
+    # Validate ensembles against their saved protocol, never relabel them with
+    # the currently selected execution backend or protocol.
     md = None
-    md_enabled = getattr(args, 'md_gbsa_enabled', False)
     if records:
         first = next(iter(records.values()))
-        # Disabled MD imports historical ensembles under their saved protocol.
-        # Enabled MD still requires the requested protocol and selection exactly.
-        reuse_context = expected if md_enabled else first['context']
+        reuse_context = first['context']
         names = first.get('md_selection',[])
         population = [r['name'] for r in source['records'] if r['smiles'] is not None]
-        requested = args.md_gbsa_input_count
-        quota = min(len(population), requested if requested is not None else max(1,math.ceil(len(population)*args.md_gbsa_input_ratio)))
         chain_complete = all(name in records and
             all(records[name]['context'][key] == reuse_context[key] for key in ('target','md')) and
             (records[name]['context']['amber'] is None
              or records[name]['context']['amber'] == reuse_context['amber']) and
-            prime_settings(records[name]['context']['prime']) == prime_settings(reuse_context['prime']) and
-            all(not md_enabled or not getattr(args,key+'_enabled',True) or
-                (isinstance(records[name]['scores'].get(key),(int,float))
-                 and not isinstance(records[name]['scores'].get(key),bool)
-                 and math.isfinite(records[name]['scores'][key]))
-                for key in ('amber_gbsa','prime_gbsa')) for name in population)
+            prime_settings(records[name]['context']['prime']) == prime_settings(reuse_context['prime'])
+            for name in population)
         if (isinstance(names,list) and names and all(isinstance(n,str) for n in names)
-                and (not md_enabled or len(names)==quota) and len(set(names))==len(names) and chain_complete):
+                and len(set(names))==len(names) and chain_complete):
             try:
                 for name in names:
                     item = records[name]
@@ -260,14 +251,8 @@ def restore(args):
     updates = {}
     for name, item in records.items():
         scores = {}
-        # User-approved reference annotations may have an unknown Amber
-        # context. Preserve that uncertainty in the imported MD provenance;
-        # an explicitly recorded, incompatible context still blocks reuse.
-        if item['context']['amber'] is None or item['context']['amber'] == expected['amber']:
-            scores['amber_gbsa_score'] = item['scores']['amber_gbsa']
-        if (prime_settings(item['context']['prime']) == prime_settings(expected['prime'])
-                and (not getattr(args,'md_gbsa_enabled',False) or md is not None)):
-            scores['prime_gbsa_score'] = item['scores']['prime_gbsa']
+        scores['amber_gbsa_score'] = item['scores']['amber_gbsa']
+        scores['prime_gbsa_score'] = item['scores']['prime_gbsa']
         updates[name] = dict(smiles=item['smiles'], scores=scores)
     count = database.restore_reference_score_records(args.db_path, updates, md)
     unknown_amber = sum(item['context']['amber'] is None and

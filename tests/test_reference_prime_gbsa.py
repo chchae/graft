@@ -155,6 +155,36 @@ def test_initial_reference_import_stores_experimental_activity(tmp_path, monkeyp
         ).fetchall() == [(0, expected, -4.0, 'reference')]
 
 
+@pytest.mark.parametrize('local_compute', [False, True])
+@pytest.mark.parametrize('value,expected', [(-42.,-42.), (float('nan'),None), (float('inf'),None)])
+def test_reference_scalar_scores_import_without_cache_or_ensemble(tmp_path, monkeypatch, local_compute, value, expected):
+    from rdkit import Chem
+    from graft.project import initialize_project
+    suite=tmp_path/'suite'
+    (suite/'utilities').mkdir(parents=True)
+    (suite/'utilities/structconvert').touch()
+    mol=Chem.MolFromSmiles('CC')
+    mol.SetProp('_Name','reference')
+    for stage in ('amber','prime','md'):
+        mol.SetDoubleProp(f'r_graft_{stage}_gbsa_score',value)
+    monkeypatch.setattr(c,'run_command',lambda *a,**kw:None)
+    monkeypatch.setattr(Chem,'SDMolSupplier',lambda *a,**kw:[mol])
+    args=SimpleNamespace(db_path=tmp_path/'output/ref.sqlite',output=tmp_path/'output',
+        toml_file=tmp_path/'ref.toml',project='ref',reference_poses=tmp_path/'poses.maegz',
+        schrodinger=suite,sa_score_cpus=1,md_gbsa_local_compute=local_compute,
+        amber_gbsa_enabled=False,prime_gbsa_enabled=False,md_gbsa_enabled=False)
+    initialize_project(args)
+    with database.connect(args.db_path) as conn:
+        assert conn.execute('SELECT amber_gbsa_score,prime_gbsa_score,md_gbsa_score,state FROM compound').fetchall()==[(expected,expected,expected,'reference')]
+        assert conn.execute('SELECT COUNT(*) FROM compound_md_gbsa_result').fetchone()==(0,)
+        assert conn.execute('SELECT COUNT(*) FROM iteration_md_gbsa_selection').fetchone()==(0,)
+        conn.execute("UPDATE compound SET amber_gbsa_score=-99,state='md_gbsa_running'")
+    # Existing projects, including active work, are never reseeded from inputs.
+    initialize_project(args)
+    with database.connect(args.db_path) as conn:
+        assert conn.execute('SELECT amber_gbsa_score,state FROM compound').fetchall()==[(-99.,'md_gbsa_running')]
+
+
 def test_new_reference_import_retains_input_prime_gbsa_score(tmp_path, monkeypatch):
     from rdkit import Chem
     suite = tmp_path / 'suite'

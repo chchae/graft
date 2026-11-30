@@ -247,6 +247,15 @@ def completed_md_ids(path, iteration):
         return _completed_md_ids(conn,iteration)
 
 
+def insert_reference_compounds(conn, references):
+    """Import supplied finite reference energies independently of execution settings."""
+    ensure_md_gbsa_schema(conn)
+    conn.executemany(
+        'INSERT INTO compound (name,smiles,iteration,dG_exp,docking_score,'
+        'prime_gbsa_score,amber_gbsa_score,md_gbsa_score,state) '
+        "VALUES (?,?,?,?,?,?,?,?,'reference')", references)
+
+
 def reference_score_records(path):
     """Original reference identities and committed ensembles for file export."""
     import json

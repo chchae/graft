@@ -141,7 +141,8 @@ md-gbsa-snapshots = 5              # 추출 목표; Prime NJOBS는 실제 프레
 # md-gbsa-remote-work-dir는 기본적으로 <out-dir>/graft-md-gbsa-runs
 
 # MD snapshot의 Prime GBSA 실행 환경
-# md-gbsa-local-compute = true
+# Reference에 저장된 MD ensemble과 동일한 post-MD Prime 계산 경로를 사용합니다.
+md-gbsa-local-compute = true
 md-gbsa-local-host = "primer"
 md-gbsa-local-cpus = 192            # 여러 분자의 프레임이 공유하는 CPU 예산
 # md-gbsa-local-work-dir = "/home1/prime_share"  # 기본값

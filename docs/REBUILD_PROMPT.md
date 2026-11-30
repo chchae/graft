@@ -1,5 +1,22 @@
 # Independent Graft reconstruction prompt
 
+## Supplied reference energies independent of calculation settings (2026-11-30)
+
+On fresh reference import, store finite supplied Amber, Prime and MD-GBSA
+energies regardless of `md-gbsa-local-compute`, stage enablement, current backend
+or current protocol. Read `r_graft_{amber,prime,md}_gbsa_score`, plain
+`{amber,prime,md}_gbsa_score` aliases and existing Prime aliases without requiring
+cache metadata. Prefer the graft Prime annotation over legacy aliases.
+Reject nonfinite scores. This supersedes earlier current-context import gates.
+
+Validate full MD cache ensembles under their saved protocol/context and saved
+selection even when MD is enabled with different settings. Retain original
+provenance, identity, pose/source signatures, target compatibility, complete
+unique finite frames and matching statistics. Scalar import creates no ensemble,
+selection or MD-complete state. Preserve atomic fresh/unclaimed DB protection;
+never overwrite/backfill existing live DBs, results or frozen native jobs.
+New calculation protocols and scheduling are unchanged.
+
 ## Configurable Schrödinger license servers (2026-11-29)
 
 **Confirmed user request:** remove license-server addresses from package source;

@@ -168,23 +168,20 @@ def test_prime_execution_toggle_does_not_invalidate_complete_md_cache(args,nativ
     assert not driver.reference_work_pending(new)
 
 
-@pytest.mark.parametrize('change',['protocol','missing','duplicate','statistics','nonfinite'])
-def test_incompatible_or_incomplete_md_never_establishes_completion(args,native_file,tmp_path,change):
+@pytest.mark.parametrize('change',['missing','duplicate','statistics','nonfinite'])
+def test_incomplete_md_never_establishes_completion(args,native_file,tmp_path,change):
     completed(args);cache.publish(args)
     new=new_project(args,tmp_path)
-    if change=='protocol':
-        new.md_gbsa_production_ns=5.
-    else:
-        value=json.loads(native_file['records'][0]['cache'])
-        result=value['md_result']
-        if change=='missing':result['snapshots'].pop()
-        elif change=='duplicate':result['snapshots'][1]['frame']=0
-        elif change=='statistics':result['std']=123.
-        elif change=='nonfinite':result['snapshots'][0]['score']=float('nan')
-        native_file['records'][0]['cache']=json.dumps(value)
+    value=json.loads(native_file['records'][0]['cache'])
+    result=value['md_result']
+    if change=='missing':result['snapshots'].pop()
+    elif change=='duplicate':result['snapshots'][1]['frame']=0
+    elif change=='statistics':result['std']=123.
+    elif change=='nonfinite':result['snapshots'][0]['score']=float('nan')
+    native_file['records'][0]['cache']=json.dumps(value)
     cache.restore(new)
     with database.connect(new.db_path) as conn:
-        assert conn.execute('SELECT amber_gbsa_score,prime_gbsa_score,md_gbsa_score FROM compound').fetchall()==[(-20.,None,None)]*2
+        assert conn.execute('SELECT amber_gbsa_score,prime_gbsa_score,md_gbsa_score FROM compound').fetchall()==[(-20.,-30.,None)]*2
     assert database.md_gbsa_selection(new.db_path,0) is None
     assert driver.reference_work_pending(new)
 
@@ -261,12 +258,19 @@ def test_unknown_amber_context_reuses_annotations_without_certifying_settings(ar
     assert 'unknown Amber calculation context: 2' in capsys.readouterr().out
 
 
-def test_known_incompatible_amber_context_still_blocks_reuse(args,native_file,tmp_path):
+def test_changed_calculation_settings_import_saved_reference_context(args,native_file,tmp_path):
     completed(args);cache.publish(args)
     new=new_project(args,tmp_path)
     new.amber_charge_method='abcg2'
-    assert cache.restore(new)==0
-    assert database.md_gbsa_selection(new.db_path,0) is None
+    new.md_gbsa_local_compute=False
+    new.md_gbsa_production_ns=5.
+    new.md_gbsa_input_count=1
+    new.prime_gbsa_flexdist=0.
+    assert cache.restore(new)==2
+    selection=database.md_gbsa_selection(new.db_path,0)
+    assert selection['settings']['protocol']==cache.context(args)['md']['protocol']
+    assert selection['settings']['reference_score_cache']['context']==json.loads(native_file['records'][0]['cache'])['context']
+    assert not driver.reference_work_pending(new)
 
 
 def test_unknown_amber_context_does_not_bypass_md_ensemble_validation(args,native_file,tmp_path):
@@ -381,10 +385,12 @@ def test_fresh_import_reports_actual_source_and_annotation_availability(tmp_path
     assert str(source) in output
     count = int(annotated)
     assert f'Annotated GBSA scores: amber={count}, prime={count}, md={count}' in output
-    assert ('present; validating' if annotated else 'absent; Amber/MD cache reuse unavailable') in output
-    # Reporting annotations must not bypass provenance/ensemble validation.
-    assert all(r['amber_gbsa_score'] is None and r['md_gbsa_score'] is None
+    assert ('present; validating' if annotated else 'absent; scalar scores imported when present') in output
+    # Scalar import is independent of cache metadata; it fabricates no ensemble.
+    expected = -20. if annotated else None
+    assert all(r['amber_gbsa_score'] == expected and r['md_gbsa_score'] == expected
                for r in database.reference_score_records(path))
+    assert database.md_gbsa_selection(path,0) is None
 
 
 def test_generated_amber_rebuilds_default_receptor_after_reference_cache_skip(args,monkeypatch):
