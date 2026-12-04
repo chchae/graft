@@ -4467,6 +4467,26 @@ def growth_save_attempts(path, batch, records, *, finish=False):
         return result
 
 
+def _growth_candidate_identity_matches(expected, actual):
+    """Allow 3D assignment of unspecified stereo, preserving the frozen graph.
+
+    Known atom/bond stereo must survive. Removing only stereo for the graph
+    comparison retains isotopes, charges and bond orders.
+    """
+    if expected == actual:
+        return True
+    from rdkit import Chem
+    candidate, result = Chem.MolFromSmiles(expected), Chem.MolFromSmiles(actual)
+    if candidate is None or result is None:
+        return False
+    graphs = []
+    for mol in (candidate, result):
+        graph = Chem.Mol(mol)
+        Chem.RemoveStereochemistry(graph)
+        graphs.append(Chem.MolToSmiles(graph, canonical=True, isomericSmiles=True))
+    return graphs[0] == graphs[1] and result.HasSubstructMatch(candidate, useChirality=True)
+
+
 def _growth_save_attempt(conn, batch, ordinal, report, payload):
     import json
     if conn.execute('SELECT 1 FROM combichem3d_attempt WHERE parent_pose=? AND ordinal=?',
@@ -4479,7 +4499,7 @@ def _growth_save_attempt(conn, batch, ordinal, report, payload):
                                  (batch['parent_pose'], ordinal)).fetchone()
         if candidate is None or candidate[1] != 'selected':
             raise RuntimeError('CReM result has no matching reserved candidate')
-        if payload and payload['smiles'] != candidate[0]:
+        if payload and not _growth_candidate_identity_matches(candidate[0], payload['smiles']):
             raise RuntimeError('CReM result identity differs from the frozen 2D candidate')
         parent = conn.execute('SELECT accepted,reserved,quota FROM combichem3d_crem_parent WHERE parent_pose=?',
                               (batch['parent_pose'],)).fetchone()

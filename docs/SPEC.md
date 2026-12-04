@@ -1,5 +1,17 @@
 # Graft specification
 
+## CReM result identity and unspecified stereochemistry (2026-12-04)
+
+**Observed bug / implementation correction:** a frozen 2D candidate can have an
+unspecified stereocenter that the existing 3D calculation assigns. Literal SMILES
+equality rejected valid results and retained their recovery journals. Persistence
+now allows this refinement, requiring identical molecular graphs including
+isotopes, formal charges and bond orders, plus chirality-aware matching of all
+stereo specified in the candidate. Reject loss/inversion of specified atom or
+bond stereo. Keep the frozen candidate unchanged and retain the actual 3D result
+identity. This corrects result validation without changing pose-search protocols,
+seeds, frozen plans, quotas or native job recovery rules.
+
 ## Balanced 2D oversampling before CReM 3D validation (2026-12-04)
 
 **Confirmed user request:** implement the second proposed method: collect an

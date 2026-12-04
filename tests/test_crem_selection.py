@@ -225,3 +225,52 @@ def test_foreign_result_identity_does_not_consume_reservation(balanced):
         database.growth_save_attempts(db,batch,[(ordinal,report,payload)])
     with database.connect(db) as conn:
         assert conn.execute('SELECT accepted,reserved FROM combichem3d_crem_parent WHERE parent_pose=1').fetchone()==(0,2)
+
+
+@pytest.mark.parametrize('expected,actual,matches', [
+    ('CC(O)F', 'C[C@H](O)F', True),
+    ('CC(O)F', 'C[C@@H](O)F', True),
+    ('CC(O)F', 'FC(O)C', True),
+    ('C[C@H](O)F', 'C[C@@H](O)F', False),
+    ('C[C@H](O)F', 'CC(O)F', False),
+    ('FC=CF', 'F/C=C/F', True),
+    ('F/C=C/F', 'F/C=C\\F', False),
+    ('F/C=C/F', 'FC=CF', False),
+    ('CC(O)F', 'CC(N)F', False),
+    ('CC(O)F', '[13CH3]C(O)F', False),
+    ('CN', 'C[NH3+]', False),
+    ('CC=O', 'CCO', False),
+    # Actual iter01 journal: the 3D search resolves an unspecified center.
+    ('Cc1ccc(-c2cc3c(NC(=O)C(N)C(C)C)ncnc3[nH]2)cc1',
+     'Cc1ccc(-c2cc3c(NC(=O)[C@H](N)C(C)C)ncnc3[nH]2)cc1', True),
+])
+def test_frozen_identity_allows_only_unspecified_stereo_assignment(expected, actual, matches):
+    assert database._growth_candidate_identity_matches(expected, actual) == matches
+
+
+def test_stereo_refinement_journal_replay_preserves_identity_and_quota(balanced):
+    from graft.stages.combichem_buffer import _append_journal, recover
+    db,cfg=balanced
+    prepare_pool(db,cfg)
+    job=database.growth_claim(db,1,2,101);run_job(db,cfg,job,time.time()+60)
+    batch=database.growth_claim(db,1,2,101)
+    ordinal,report,payload=outcome(db,batch,0)
+    expected='CC(O)F';actual='C[C@H](O)F'
+    with database.connect(db) as conn:
+        conn.execute('UPDATE combichem3d_crem_candidate SET smiles=? WHERE parent_pose=? AND ordinal=?',
+                     (expected,batch['parent_pose'],ordinal))
+    # Synthetic geometry exercises persistence; this does not validate pose search.
+    payload['smiles']=actual
+    journal=db.parent/'result-buffer'/f"batch-{batch['id']}.jsonl"
+    row=dict(batch=batch,ordinal=ordinal,report=report,payload=payload)
+    _append_journal(journal,row)
+    recover(db)
+    # Replay after a crash between commit and unlink must remain idempotent.
+    _append_journal(journal,row)
+    recover(db)
+    with database.connect(db) as conn:
+        assert conn.execute('SELECT accepted,reserved FROM combichem3d_crem_parent WHERE parent_pose=?',
+                            (batch['parent_pose'],)).fetchone()==(1,1)
+        assert conn.execute('SELECT smiles,state FROM combichem3d_crem_candidate WHERE parent_pose=? AND ordinal=?',
+                            (batch['parent_pose'],ordinal)).fetchone()==(expected,'done')
+        assert conn.execute('SELECT COUNT(*) FROM compound WHERE smiles=?',(actual,)).fetchone()==(1,)

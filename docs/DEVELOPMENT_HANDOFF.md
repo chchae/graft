@@ -1,5 +1,26 @@
 # Graft Development Handoff
 
+## CReM stereo refinement persistence fix (2026-12-04)
+
+Production iter01 journals exposed a literal-SMILES identity check rejecting 3D
+assignment of unspecified stereocenters. database.py now checks stereo-stripped
+canonical graphs (retaining isotope/charge/bond order), then chirality-aware
+matching against the frozen candidate. Existing specified stereo cannot disappear
+or invert. Actual result SMILES and frozen candidate remain distinct and intact.
+No scientific helper, seed, source fingerprint or pool is replaced. Regression
+tests cover atom/bond stereo, graph/isotope/charge changes and idempotent journal
+replay with quota accounting. These checks validate persistence, not affinity.
+
+Verification: 95 relevant tests passed, one native opt-in test skipped; compileall,
+imports and diff whitespace checks passed. Actual iter01 journals replayed first
+against a SQLite backup, preserving all frozen candidate identities/ordinals.
+After native job 517127 was verified terminal (CANCELLED), recovery under project
+generate and combichem3d stage locks persisted all 192 journal results: 175 -> 367
+attempts/unique results, with the pool unchanged. The pre-recovery database and
+journals are backed up in tmp/crem-stereo-recovery-20261204-121323. No native job
+was submitted or generation completion declared; ordinary restart still owns
+remaining claims, native retirement and project-population publication.
+
 ## Balanced 2D CReM pool and diverse 3D admission (2026-12-04)
 
 The user explicitly chose the second design: approximately 10x 2D oversampling,

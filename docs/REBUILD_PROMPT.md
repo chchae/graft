@@ -1,5 +1,11 @@
 # Independent Graft reconstruction prompt
 
+Validate CReM 3D result identity against its frozen 2D candidate by equal molecular
+graphs (preserving isotope, charge and bond order) and chirality-aware matching
+of candidate-specified stereo. Allow assignment of previously unspecified stereo;
+reject inversion or loss of specified atom/bond stereo. Preserve both the original
+candidate and the actual 3D result identity, with exactly-once journal recovery.
+
 ## Balanced 2D CReM oversampling and diverse 3D admission (2026-12-04)
 
 New integrated CReM plans implement `balanced_2d_diverse_3d_v1`: complete all
