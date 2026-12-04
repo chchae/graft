@@ -3985,6 +3985,10 @@ def growth_initialize(path, cfg, fingerprint, parents, *, external_iteration=Non
         conn.execute('CREATE TABLE combichem3d_cycle (iteration INTEGER PRIMARY KEY,state TEXT NOT NULL,frame_pose INTEGER REFERENCES combichem3d_pose(id),report TEXT NOT NULL,owner INTEGER)')
         conn.execute('INSERT INTO combichem3d_run(id,fingerprint,settings) VALUES (1,?,?)',
                      (fingerprint, json.dumps(cfg, sort_keys=True)))
+        if cfg.get('crem-selection'):
+            if external_iteration is None or cfg.get('generation-backend') != 'crem':
+                raise ValueError('Balanced CReM selection requires a single integrated expansion')
+            _growth_crem_selection_schema(conn)
         for parent in parents:
             pose_id=_growth_insert_pose(conn, parent, None, generated=False)
             if external_iteration is None and cfg.get('growth-mode') in ('frame-cycles','fixed-frame'):
@@ -4047,6 +4051,12 @@ def growth_start_session(path, cfg):
         conn.execute('UPDATE combichem3d_batch SET state=?,owner=NULL WHERE state=?', (Growth.PENDING,Growth.RUNNING))
         conn.execute('UPDATE combichem3d_pose SET input_state=? WHERE input_state=?', (Growth.PENDING,Growth.RUNNING))
         conn.execute('UPDATE combichem3d_pose SET plan_state=? WHERE plan_state=?', (Growth.PENDING,Growth.RUNNING))
+        if 'combichem3d_crem_selection' in {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+            # Previous owners are joined under the stage lock. Frozen pool,
+            # selected ordinals, reservations and committed results survive.
+            conn.execute("UPDATE combichem3d_crem_selection SET state=CASE WHEN state='building' "
+                         "THEN 'pending' ELSE 'ready' END,owner=NULL,token=NULL "
+                         "WHERE state IN ('building','selecting')")
         if cfg.get('growth-mode')=='frame-cycles':
             conn.execute('UPDATE combichem3d_cycle SET state=?,owner=NULL WHERE state=?',(Growth.PENDING,Growth.RUNNING))
         conn.execute('UPDATE combichem3d_run SET settings=?,started=?,deadline=?,elapsed=?,stop_reason=NULL WHERE id=1',
@@ -4078,12 +4088,180 @@ def growth_request_stop(path, reason):
         conn.execute('UPDATE combichem3d_run SET stop_reason=COALESCE(stop_reason,?) WHERE id=1', (reason,))
 
 
+def _growth_crem_selection_schema(conn):
+    conn.execute('CREATE TABLE combichem3d_crem_selection ('
+                 'id INTEGER PRIMARY KEY CHECK(id=1),state TEXT NOT NULL,owner INTEGER,token TEXT,report TEXT NOT NULL)')
+    conn.execute("INSERT INTO combichem3d_crem_selection VALUES (1,'pending',NULL,NULL,'{}')")
+    conn.execute('CREATE TABLE combichem3d_crem_parent ('
+                 'parent_pose INTEGER PRIMARY KEY REFERENCES combichem3d_pose(id),raw_plan TEXT NOT NULL,'
+                 'pool_count INTEGER NOT NULL,remaining INTEGER NOT NULL,accepted INTEGER NOT NULL DEFAULT 0,'
+                 'reserved INTEGER NOT NULL DEFAULT 0,quota INTEGER NOT NULL DEFAULT 0)')
+    conn.execute('CREATE TABLE combichem3d_crem_candidate ('
+                 'id INTEGER PRIMARY KEY,parent_pose INTEGER NOT NULL REFERENCES combichem3d_pose(id),'
+                 'operation_index INTEGER NOT NULL,smiles TEXT UNIQUE NOT NULL,fingerprint BLOB NOT NULL,'
+                 'ro5 INTEGER NOT NULL,qed REAL NOT NULL,sa REAL NOT NULL,anchor_key TEXT NOT NULL,'
+                 "state TEXT NOT NULL DEFAULT 'pending',ordinal INTEGER,accepted INTEGER NOT NULL DEFAULT 0,"
+                 'UNIQUE(parent_pose,ordinal))')
+    conn.execute('CREATE INDEX crem_candidate_quality ON combichem3d_crem_candidate(parent_pose,state,ro5,qed DESC,sa,smiles)')
+    conn.execute('CREATE INDEX crem_candidate_anchors ON combichem3d_crem_candidate(accepted,anchor_key)')
+    conn.execute('CREATE INDEX crem_candidate_inflight ON combichem3d_crem_candidate(state,anchor_key)')
+
+
+def _growth_crem_claim(conn, iteration, batch_size, owner, settings):
+    import json
+    import uuid
+    # Finish every parent's planning before admitting any full product search.
+    row = conn.execute('SELECT id FROM combichem3d_pose WHERE generated=0 AND plan_state=? ORDER BY id LIMIT 1',
+                       (Growth.PENDING,)).fetchone()
+    if row:
+        conn.execute('UPDATE combichem3d_pose SET plan_state=? WHERE id=?', (Growth.RUNNING, row[0]))
+        return dict(kind='plan', parent_pose=row[0])
+    if conn.execute('SELECT 1 FROM combichem3d_pose WHERE generated=0 AND plan_state=?', (Growth.RUNNING,)).fetchone():
+        return dict(kind='wait')
+    state = conn.execute('SELECT state FROM combichem3d_crem_selection WHERE id=1').fetchone()[0]
+    if state == 'pending':
+        token = uuid.uuid4().hex
+        conn.execute("UPDATE combichem3d_crem_selection SET state='building',owner=?,token=? WHERE id=1", (owner, token))
+        return dict(kind='crem_pool', token=token)
+    # Recovery of partially committed batches precedes new reservations.
+    row = conn.execute('SELECT id,parent_pose,cursor,stop FROM combichem3d_batch WHERE iteration=? AND state=? ORDER BY id LIMIT 1',
+                       (iteration, Growth.PENDING)).fetchone()
+    if row:
+        conn.execute('UPDATE combichem3d_batch SET state=?,owner=? WHERE id=?', (Growth.RUNNING, owner, row[0]))
+        return dict(kind='batch', id=row[0], parent_pose=row[1], cursor=row[2], stop=row[3])
+    if state in ('building', 'selecting'):
+        return dict(kind='wait')
+    parents = conn.execute('SELECT parent_pose,accepted,reserved,remaining FROM combichem3d_crem_parent ORDER BY parent_pose').fetchall()
+    from graft.chemistry.combichem3d.crem_selection import balanced_targets
+    quotas = balanced_targets([(p, a+r, left) for p, a, r, left in parents], settings['target-count'])
+    conn.executemany('UPDATE combichem3d_crem_parent SET quota=? WHERE parent_pose=?', ((q,p) for p,q in quotas.items()))
+    eligible = [(a+r,p,min(batch_size,quotas[p]-a-r,left)) for p,a,r,left in parents if left and quotas[p]>a+r]
+    if eligible:
+        _, parent, count = min(eligible)
+        token = uuid.uuid4().hex
+        conn.execute("UPDATE combichem3d_crem_selection SET state='selecting',owner=?,token=? WHERE id=1", (owner, token))
+        return dict(kind='crem_select', parent_pose=parent, count=count, token=token, iteration=iteration)
+    if any(r for p,a,r,left in parents):
+        return dict(kind='wait')
+    # No outstanding selections/calculations and no usable unselected quota.
+    return None
+
+
+def growth_crem_pool_input(path, token):
+    import json
+    with growth_connection(path) as conn:
+        if conn.execute('SELECT state,token FROM combichem3d_crem_selection WHERE id=1').fetchone() != ('building', token):
+            raise RuntimeError('CReM candidate pool claim changed')
+        rows = conn.execute('SELECT p.id,c.smiles,p.plan FROM combichem3d_pose p JOIN compound c ON c.id=p.compound_id '
+                            'WHERE p.generated=0 ORDER BY p.id').fetchall()
+        excluded = {r[0] for r in conn.execute('SELECT smiles FROM combichem3d_excluded')}
+    return [dict(id=pid, smiles=s, plan=json.loads(plan)) for pid,s,plan in rows], excluded
+
+
+@_growth_retry_locked
+def growth_crem_publish_pool(path, token, candidates):
+    import json
+    import hashlib
+    with growth_connection(path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('SELECT state,token FROM combichem3d_crem_selection WHERE id=1').fetchone() != ('building', token):
+            raise RuntimeError('CReM candidate pool publication has no matching claim')
+        settings = json.loads(conn.execute('SELECT settings FROM combichem3d_run WHERE id=1').fetchone()[0])
+        if len(candidates) > settings['target-count'] * settings['crem-selection']['pool_multiplier']:
+            raise ValueError('CReM 2D pool exceeds its frozen limit')
+        parents = dict(conn.execute('SELECT id,plan FROM combichem3d_pose WHERE generated=0'))
+        raw_plans = {pid:json.loads(raw) for pid,raw in parents.items()}
+        plans = {pid:dict(raw, operations=[], order=[]) for pid,raw in raw_plans.items()}
+        excluded = {r[0] for r in conn.execute('SELECT smiles FROM combichem3d_excluded')}
+        excluded.update(r[0] for r in conn.execute('SELECT c.smiles FROM compound c JOIN combichem3d_pose p '
+                                                  'ON p.compound_id=c.id WHERE p.generated=0'))
+        records, seen = [], set()
+        signature = hashlib.sha256()
+        for row in candidates:
+            pid, smiles = row['parent_pose'], row['smiles']
+            if pid not in plans or smiles in seen or smiles in excluded:
+                raise ValueError('Invalid parent or duplicate CReM pool identity')
+            if not row['fingerprint'] or not all(math.isfinite(row[key]) for key in ('qed','sa')):
+                raise ValueError('Invalid CReM candidate fingerprint/quality')
+            seen.add(smiles)
+            operation = row['operation']
+            original = raw_plans[pid]['operations'][operation['source_ordinal']]
+            if {k:v for k,v in operation.items() if k!='source_ordinal'} != original:
+                raise ValueError('CReM pool changed a frozen operation')
+            index = len(plans[pid]['operations'])
+            plans[pid]['operations'].append(operation)
+            records.append((pid,index,smiles,row['fingerprint'],row['ro5'],row['qed'],row['sa'],row['anchor_key']))
+            signature.update(json.dumps([pid,smiles,operation],sort_keys=True).encode()+b'\n')
+        conn.executemany('INSERT INTO combichem3d_crem_candidate '
+            '(parent_pose,operation_index,smiles,fingerprint,ro5,qed,sa,anchor_key) VALUES (?,?,?,?,?,?,?,?)', records)
+        for pid, plan in plans.items():
+            n = len(plan['operations'])
+            conn.execute('INSERT INTO combichem3d_crem_parent(parent_pose,raw_plan,pool_count,remaining) VALUES (?,?,?,?)',
+                         (pid,parents[pid],n,n))
+            conn.execute('UPDATE combichem3d_pose SET plan=?,total=?,allocated=\'0\',plan_state=? WHERE id=?',
+                         (json.dumps(plan),str(n),Growth.READY if n else Growth.DONE,pid))
+        report = dict(policy=settings['crem-selection'],pool_count=len(records),pool_sha256=signature.hexdigest(),
+                      parent_counts={pid:len(plan['operations']) for pid,plan in plans.items()})
+        conn.execute("UPDATE combichem3d_crem_selection SET state='ready',owner=NULL,token=NULL,report=? WHERE id=1",
+                     (json.dumps(report,sort_keys=True),))
+        return report
+
+
+def growth_crem_selection_input(path, job, anchor_count):
+    with growth_connection(path) as conn:
+        if conn.execute('SELECT state,token FROM combichem3d_crem_selection WHERE id=1').fetchone() != ('selecting',job['token']):
+            raise RuntimeError('CReM diversity selection claim changed')
+        rows = conn.execute("SELECT id,fingerprint FROM combichem3d_crem_candidate WHERE parent_pose=? AND state='pending' "
+                            'ORDER BY ro5,qed DESC,sa,smiles', (job['parent_pose'],)).fetchall()
+        anchors = [r[0] for r in conn.execute('SELECT fingerprint FROM ('
+            'SELECT fingerprint,anchor_key FROM combichem3d_crem_candidate WHERE accepted=1 UNION ALL '
+            "SELECT fingerprint,anchor_key FROM combichem3d_crem_candidate WHERE state='selected') "
+            'ORDER BY anchor_key LIMIT ?', (anchor_count,))]
+    return [dict(id=cid,fingerprint=fp) for cid,fp in rows], anchors
+
+
+@_growth_retry_locked
+def growth_crem_publish_selection(path, job, picked):
+    import json
+    with growth_connection(path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('SELECT state,token FROM combichem3d_crem_selection WHERE id=1').fetchone() != ('selecting',job['token']):
+            raise RuntimeError('CReM selection publication has no matching claim')
+        if len(picked) != job['count'] or len(set(picked)) != len(picked):
+            raise ValueError('CReM selection returned an incomplete/duplicate batch')
+        parent = job['parent_pose']
+        row = conn.execute('SELECT plan,allocated FROM combichem3d_pose WHERE id=?', (parent,)).fetchone()
+        plan, start = json.loads(row[0]), int(row[1])
+        a,r,q = conn.execute('SELECT accepted,reserved,quota FROM combichem3d_crem_parent WHERE parent_pose=?', (parent,)).fetchone()
+        if a+r+len(picked)>q or len(plan['order'])!=start:
+            raise RuntimeError('CReM selection exceeds the frozen ordinal range or parent quota')
+        for offset, cid in enumerate(picked):
+            candidate = conn.execute('SELECT parent_pose,state,operation_index FROM combichem3d_crem_candidate WHERE id=?',(cid,)).fetchone()
+            if candidate is None or candidate[:2] != (parent,'pending'):
+                raise ValueError('Foreign or previously selected CReM candidate')
+            plan['order'].append(candidate[2])
+            conn.execute("UPDATE combichem3d_crem_candidate SET state='selected',ordinal=? WHERE id=?",(start+offset,cid))
+        end = start+len(picked)
+        conn.execute('UPDATE combichem3d_pose SET plan=?,allocated=? WHERE id=?',(json.dumps(plan),str(end),parent))
+        conn.execute('UPDATE combichem3d_crem_parent SET reserved=reserved+?,remaining=remaining-? WHERE parent_pose=?',
+                     (len(picked),len(picked),parent))
+        conn.execute('INSERT INTO combichem3d_batch(parent_pose,iteration,start,stop,cursor,state,owner) VALUES (?,?,?,?,?,?,NULL)',
+                     (parent,job['iteration'],str(start),str(end),str(start),Growth.PENDING))
+        conn.execute("UPDATE combichem3d_crem_selection SET state='ready',owner=NULL,token=NULL WHERE id=1")
+
+
 @_growth_retry_locked
 def growth_claim(path, iteration, batch_size, owner):
     """Allocate bounded ordinal ranges atomically; never materialize a product."""
     import json
     with growth_connection(path) as conn:
-        run = conn.execute('SELECT stop_reason,deadline FROM combichem3d_run WHERE id=1').fetchone()
+        run = conn.execute('SELECT stop_reason,deadline,settings FROM combichem3d_run WHERE id=1').fetchone()
+        selection_settings = json.loads(run[2])
+        if selection_settings.get('crem-selection'):
+            conn.execute('BEGIN IMMEDIATE')
+            if _growth_stop(conn):
+                return None
+            return _growth_crem_claim(conn, iteration, batch_size, owner, selection_settings)
         if not run[0] and time.time() < run[1]:
             active = conn.execute('SELECT 1 FROM combichem3d_batch WHERE iteration=? AND state=? LIMIT 1',
                                   (iteration,Growth.RUNNING)).fetchone()
@@ -4294,6 +4472,19 @@ def _growth_save_attempt(conn, batch, ordinal, report, payload):
     if conn.execute('SELECT 1 FROM combichem3d_attempt WHERE parent_pose=? AND ordinal=?',
                     (batch['parent_pose'],str(ordinal))).fetchone():
         return
+    selection = conn.execute("SELECT 1 FROM sqlite_master WHERE name='combichem3d_crem_selection'").fetchone()
+    before_unique = conn.execute('SELECT unique_count FROM combichem3d_run WHERE id=1').fetchone()[0] if selection else None
+    if selection:
+        candidate = conn.execute('SELECT smiles,state FROM combichem3d_crem_candidate WHERE parent_pose=? AND ordinal=?',
+                                 (batch['parent_pose'], ordinal)).fetchone()
+        if candidate is None or candidate[1] != 'selected':
+            raise RuntimeError('CReM result has no matching reserved candidate')
+        if payload and payload['smiles'] != candidate[0]:
+            raise RuntimeError('CReM result identity differs from the frozen 2D candidate')
+        parent = conn.execute('SELECT accepted,reserved,quota FROM combichem3d_crem_parent WHERE parent_pose=?',
+                              (batch['parent_pose'],)).fetchone()
+        if parent[1] < 1 or parent[0] + parent[1] > parent[2]:
+            raise RuntimeError('CReM parent reservation/quota is inconsistent')
     if payload and payload.get('output_passed'):
         settings,count=conn.execute('SELECT settings,unique_count FROM combichem3d_run WHERE id=1').fetchone()
         settings=json.loads(settings)
@@ -4315,6 +4506,12 @@ def _growth_save_attempt(conn, batch, ordinal, report, payload):
                   report['reason'] if failed else None,pose_id))
     conn.execute('UPDATE combichem3d_batch SET cursor=? WHERE id=?', (str(ordinal+1),batch['id']))
     conn.execute('UPDATE combichem3d_run SET attempted=attempted+1 WHERE id=1')
+    if selection:
+        accepted = conn.execute('SELECT unique_count FROM combichem3d_run WHERE id=1').fetchone()[0] - before_unique
+        conn.execute("UPDATE combichem3d_crem_candidate SET state='done',accepted=? WHERE parent_pose=? AND ordinal=?",
+                     (accepted, batch['parent_pose'], ordinal))
+        conn.execute('UPDATE combichem3d_crem_parent SET accepted=accepted+?,reserved=reserved-1 WHERE parent_pose=?',
+                     (accepted, batch['parent_pose']))
     _growth_stop(conn)
     return report
 

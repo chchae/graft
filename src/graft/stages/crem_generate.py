@@ -32,6 +32,8 @@ def settings(args, iteration, folder):
                 'generation-backend':'crem', 'growth-mode':'fixed-frame', 'filters':{},
                 'prune-intermediates':False, 'max-iteration':iteration, 'stop-mode':'target',
                 'target-count':args.target_count, 'pipeline-generation':True})
+    from graft.config import CREM_CANDIDATE_SELECTION
+    cfg['crem-selection'] = dict(CREM_CANDIDATE_SELECTION)
     return cfg
 
 
@@ -45,7 +47,7 @@ def _fingerprint(cfg, parents):
     frozen['crem-wal'] = growth.file_sha256(wal) if wal.exists() and wal.stat().st_size else None
     source = Path(growth.__file__).resolve().parents[1]/'chemistry/combichem3d'
     frozen['implementation'] = {p.name:growth.file_sha256(p) for p in sorted(source.glob('*.py'))}
-    for filename in ('crem_generate.py','combichem_3d.py','combichem_product.py','combichem_buffer.py'):
+    for filename in ('crem_generate.py','crem_selection.py','combichem_3d.py','combichem_product.py','combichem_buffer.py'):
         frozen['implementation'][filename] = growth.file_sha256(Path(__file__).with_name(filename))
     if cfg.get('execution-backend')=='slurm':
         for filename in ('combichem_slurm.py','combichem_slurm_control.py','combichem_slurm_pool.py',
@@ -138,6 +140,7 @@ def run_stage(args, requested_iteration):
                 'crem_parent_docking_mcs_v1' if iteration > 1 else 'crem_pipeline_single_expansion_v1')
     plan = dict(protocol=protocol,target_count=args.target_count,
                 elite_count=args.elite_count,score_source=score_source,parents=parents,fingerprint=fingerprint)
+    plan['candidate_selection'] = cfg['crem-selection']
     database.freeze_crem_generation(args.db_path, iteration, plan)
     from graft.stages.crem_elites import export_elites
     export_elites(args.output, iteration, plan)

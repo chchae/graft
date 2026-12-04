@@ -1,5 +1,35 @@
 # Independent Graft reconstruction prompt
 
+## Balanced 2D CReM oversampling and diverse 3D admission (2026-12-04)
+
+New integrated CReM plans implement `balanced_2d_diverse_3d_v1`: complete all
+selected parents' existing site plans before full child pose searches, then
+freeze up to 10 times the final target as a unique 2D pool. Exclude existing
+project/input molecules. Admit the pool round-robin by parent with deterministic
+within-parent hash ordering; redistribute exhausted shares. Preserve raw plans.
+For 100 productive parents and target 50,000 this means up to 5,000 candidates
+and approximately 500 accepted children per parent, not a guarantee of capacity.
+
+Keep all SQL/state publication in database.py and independent claim owners.
+Persist the pool, fingerprints, RO5/QED/SA values, selector tokens, operation
+order, quotas, reservations and exactly-once acceptance. Before each bounded
+3D batch, pick from the better remaining quality half using Morgan radius-2 /
+2048-bit Tanimoto MaxMin, seeded with the best candidate and up to 256 global
+accepted/in-flight representatives sampled deterministically. This is approximate
+global diversity without a quadratic distance matrix; all remaining candidates
+stay as reserves. Use accepted+reserved water-filled parent quotas, release failed
+reservations and redistribute exhausted capacity until the final unique-valid
+target or genuine pool exhaustion. Preserve original operation ordinals for UIDs
+and scientific seeds. Retain original geometry/probe/core/native protocols and
+later drug-likeness stages. Nodes never open workflow SQLite; driver only
+supervises. Existing standalone CReM scheduling is unchanged.
+
+Restart must retain the committed pool/ordering/results/reservations and resume
+batch cursors; stale unpublished selector tokens cannot commit. A deadline/error
+cannot publish generation completion. Freeze the new settings/modules; retain
+existing complete plans/results and refuse changed incomplete fingerprints rather
+than resetting live scientific work.
+
 ## Double newly planned shared Glide batches (2026-12-04)
 
 For new ordinary shared Glide plans, use twice the existing RotB/runtime-derived
@@ -11,6 +41,51 @@ earlier minimum-10 policy for new plans. Keep existing frozen queued/submitted/
 uncertain plans, JobIds and scientific results unchanged. Do not automatically
 repack them. Preserve docking conditions, timeout, CPU/memory/license budgets,
 native verification and restart recovery.
+
+## Prepare CReM candidates on Slurm calculation nodes (2026-12-03)
+
+**Confirmed user request:** move CReM candidate preparation onto calculation
+nodes after observing allocated but idle cpu2 cores. This supersedes the earlier
+Slurm description that fragment enumeration/reassembly runs on the coordinator.
+
+**Implementation:** the local claim owner sends each methyl-PASS site's parent
+MolBlock, full-precision UID/coordinate history, site and effective radius through
+the existing authenticated calculator connection. Select a planning client by
+parent pose ID across the owner's assigned slots, rather than concentrating every
+owner's CReM work on its first node. Planning still waits for that owner's active
+batches to drain before reusing a client. The node calls the unchanged
+`site_candidates`: CReM enumeration, protected atoms, deterministic seed,
+`ncores=1`, fragment extraction, exact isomeric reassembly, deduplication and
+ordering remain identical. Nodes may read the CReM fragment library; they never
+open workflow/project SQLite or claim/persist work. SQLite state, journal writes,
+per-site radius reduction/deadline checks and final plan publication remain local.
+
+Keep saved pools/legacy plans unchanged. Scientific/library errors are returned
+as the existing UNRESOLVED crem_generation result with radius attempt history;
+transport/malformed replies stop the owner with its claim and probe journal
+retained, without publishing an empty/sparse fallback pool. A lost reply can
+repeat only the unfinished deterministic preparation, not committed pools.
+Local and non-Slurm generation retain their prior path. Existing allocation and
+integrated source fingerprints still fail closed on changed incomplete runs;
+do not rehash saved plans, overwrite frozen settings, restart live jobs or reset
+results to apply this change. Running workers retain their loaded implementation.
+
+**Evidence limits:** isolated node subprocess tests use real RDKit/CReM and TCP,
+compare exact local/node candidate lists (including empty sites), forbid local
+candidate work and node access to workflow SQLite, and verify journal recovery
+after response loss, library errors and corrupt replies. Existing integrated
+two-iteration and failed-allocation recovery coverage remains applicable.
+No production allocation was submitted/restarted for this change; native Slurm
+throughput, full 192-core utilization and affinity are not established by these
+tests. Candidate preparation remains per-site within each claim owner's planning
+pass; this change does not promise simultaneous use of every reserved core.
+
+**Verification:** 189 affected tests passed, one native opt-in test skipped.
+After spreading planning requests across assigned slots, the 26 affected Slurm
+integration tests passed again (one native opt-in skip). Full suite: 3,271 passed,
+eight skipped. Editable install, compileall, package/CLI imports and whitespace
+checks passed. Existing multiprocessing/fork warnings remain. No production DB,
+allocation, submitted job or frozen generation fingerprint was changed manually.
 
 ## Supplied reference energies independent of calculation settings (2026-11-30)
 

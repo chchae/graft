@@ -47,7 +47,16 @@ def node(cfg, tmp_path, monkeypatch):
     monkeypatch.setenv('SLURM_JOB_ID','42');monkeypatch.setenv('SLURMD_NODENAME',socket.gethostname())
     with monkeypatch.context() as patch:
         deny=Mock(side_effect=AssertionError('Node must never open SQLite'))
-        patch.setattr(database,'connect',deny);patch.setattr(sqlite3,'connect',deny)
+        connect=sqlite3.connect
+        def library_only(path,*args,**kwargs):
+            # CReM may read its fragment library, never workflow/project DBs.
+            library=cfg.get('crem-db')
+            if library and str(path)==str(library):
+                return connect(Path(library).as_uri()+'?mode=ro',uri=True)
+            if library and str(path)==f'file:{library}?mode=ro' and kwargs.get('uri'):
+                return connect(path,*args,**kwargs)
+            return deny(path,*args,**kwargs)
+        patch.setattr(database,'connect',deny);patch.setattr(sqlite3,'connect',library_only)
         process=multiprocessing.get_context('fork').Process(target=main,args=(tmp_path/'pools',2))
         process.start()
     try:

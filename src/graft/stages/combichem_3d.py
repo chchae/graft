@@ -165,6 +165,9 @@ def worker_loop(db, cfg, iteration, result_writer=None):
             elif job['kind']=='frame':
                 from graft.chemistry.combichem3d.cycles import prepare_next_frame
                 prepare_next_frame(db,iteration,cfg,checker,deadline)
+            elif job['kind'] in ('crem_pool','crem_select'):
+                from graft.stages.crem_selection import run_job
+                run_job(db,cfg,job,deadline)
             elif job['kind'] == 'plan':
                 if library is None and cfg.get('generation-backend')!='crem':
                     library,_ = load_library(cfg['sidechain-library'],cfg)

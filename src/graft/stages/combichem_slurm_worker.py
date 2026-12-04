@@ -94,10 +94,17 @@ def worker_loop(db, cfg, iteration):
                                history=stage.provenance.snapshot(baseline_pose,row['history'])))
         elif job['kind']=='frame':
             cycles.prepare_next_frame(db,iteration,cfg,context,deadline)
+        elif job['kind'] in ('crem_pool','crem_select'):
+            from graft.stages.crem_selection import run_job
+            run_job(db,cfg,job,deadline)
         elif job['kind']=='plan':
             if cfg.get('generation-backend')=='crem':
                 from graft.chemistry.combichem3d.crem_growth import plan_parent
-                plan_parent(db,job,cfg,context,deadline,probe_fn=clients[0].probe)
+                # Planning runs only after active batches drain. Spread its
+                # expensive CReM requests across the owner's assigned nodes.
+                client=clients[job['parent_pose'] % len(clients)]
+                plan_parent(db,job,cfg,context,deadline,probe_fn=client.probe,
+                            candidates_fn=client.crem_candidates)
             else:
                 if library is None:library,_ = stage.load_library(cfg['sidechain-library'],cfg)
                 stage.plan_parent(db,job,cfg,library,context,deadline)
@@ -120,7 +127,7 @@ def worker_loop(db, cfg, iteration):
                             exhausted = True
                             break
                         if job['kind']=='wait':break
-                        if job['kind'] in ('input','frame','plan'):
+                        if job['kind'] in ('input','frame','plan','crem_pool','crem_select'):
                             deferred = job
                             break
                         slot = available.pop()

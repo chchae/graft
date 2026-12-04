@@ -1,5 +1,44 @@
 # Graft Development Handoff
 
+## Balanced 2D CReM pool and diverse 3D admission (2026-12-04)
+
+The user explicitly chose the second design: approximately 10x 2D oversampling,
+then diverse 3D validation until the final target. New integrated settings freeze
+the selection policy from config.py. All parents plan first; a worker freezes a
+globally novel, parent-balanced pool, capped at 10N, retaining raw plans. New
+selection tables in database.py hold candidates/fingerprints/quality, parent
+accepted/reserved/remaining counts, quotas and selector tokens. No live schema or
+saved generation was manually migrated. Standalone scheduling stays unchanged.
+
+chemistry/combichem3d/crem_selection.py supplies pure balanced admission/water-fill
+and MaxMin operations; stages/crem_selection.py publishes worker-owned decisions.
+Both local and Slurm owner loops handle the new jobs. Full 3D search remains on
+existing calculators. Per-parent selections use the better remaining RO5/QED/SA
+half with up to 256 global accepted/in-flight fingerprint representatives; this
+is approximate global diversity, not a full distance matrix or exact global
+MaxMin. Failed poses release reservations; exhausted parents' deficits transfer.
+Each selected operation keeps its original ordinal for assembly UIDs/search seed.
+Committed pool/selection/cursors and exactly-once result admission survive restart;
+stale selector tokens fail. Scientific protocols/native identities/results and
+existing frozen-source guards remain. SPEC and REBUILD_PROMPT record the new
+user-approved policy. Production throughput/affinity benefits remain unmeasured.
+
+Verification: 595 relevant CReM/combichem/recovery tests passed, one native opt-in
+test skipped. After additional native-path quota assertions, 23 focused tests
+passed with one native opt-in skip. Development working-tree suite: 3,282
+passed, eight skipped. The isolated publication checkout (excluding unrelated
+pending edits) passed 3,268 tests with eight skips, plus compileall and imports.
+New coverage includes equal quotas, exhausted-parent redistribution, unique
+bounded deterministic 2D admission, diversity picks, all-parent planning barriers,
+atomic pool publication, concurrent claims/reservations, foreign-result rejection,
+abandoned selector recovery and partial-result replay without double admission.
+Existing two-iteration real RDKit/CReM + TCP tests verify the new policy through
+Slurm-style calculators with no node workflow-DB access and unchanged parent
+constraints. These are synthetic geometry/scores and do not validate scientific
+energy accuracy or 500,000-candidate native throughput. Existing fork deprecation
+warnings remain. No production DB, scientific result or saved native job was
+manually changed by this implementation work.
+
 ## Double newly planned shared Glide batches (2026-12-04)
 
 The user requested approximately twice as many original compounds per Glide
@@ -19,6 +58,51 @@ without losing/splitting any state, and existing frozen-plan rejection coverage.
 Compileall, package/CLI imports and scoped whitespace checks passed. Production
 queues/jobs/results were not modified. Tests verify packing and recovery, not
 native scientific accuracy, throughput or completion within the timeout.
+
+## Prepare CReM candidates on Slurm calculation nodes (2026-12-03)
+
+**Confirmed user request:** move CReM candidate preparation onto calculation
+nodes after observing allocated but idle cpu2 cores. This supersedes the earlier
+Slurm description that fragment enumeration/reassembly runs on the coordinator.
+
+**Implementation:** the local claim owner sends each methyl-PASS site's parent
+MolBlock, full-precision UID/coordinate history, site and effective radius through
+the existing authenticated calculator connection. Select a planning client by
+parent pose ID across the owner's assigned slots, rather than concentrating every
+owner's CReM work on its first node. Planning still waits for that owner's active
+batches to drain before reusing a client. The node calls the unchanged
+`site_candidates`: CReM enumeration, protected atoms, deterministic seed,
+`ncores=1`, fragment extraction, exact isomeric reassembly, deduplication and
+ordering remain identical. Nodes may read the CReM fragment library; they never
+open workflow/project SQLite or claim/persist work. SQLite state, journal writes,
+per-site radius reduction/deadline checks and final plan publication remain local.
+
+Keep saved pools/legacy plans unchanged. Scientific/library errors are returned
+as the existing UNRESOLVED crem_generation result with radius attempt history;
+transport/malformed replies stop the owner with its claim and probe journal
+retained, without publishing an empty/sparse fallback pool. A lost reply can
+repeat only the unfinished deterministic preparation, not committed pools.
+Local and non-Slurm generation retain their prior path. Existing allocation and
+integrated source fingerprints still fail closed on changed incomplete runs;
+do not rehash saved plans, overwrite frozen settings, restart live jobs or reset
+results to apply this change. Running workers retain their loaded implementation.
+
+**Evidence limits:** isolated node subprocess tests use real RDKit/CReM and TCP,
+compare exact local/node candidate lists (including empty sites), forbid local
+candidate work and node access to workflow SQLite, and verify journal recovery
+after response loss, library errors and corrupt replies. Existing integrated
+two-iteration and failed-allocation recovery coverage remains applicable.
+No production allocation was submitted/restarted for this change; native Slurm
+throughput, full 192-core utilization and affinity are not established by these
+tests. Candidate preparation remains per-site within each claim owner's planning
+pass; this change does not promise simultaneous use of every reserved core.
+
+**Verification:** 189 affected tests passed, one native opt-in test skipped.
+After spreading planning requests across assigned slots, the 26 affected Slurm
+integration tests passed again (one native opt-in skip). Full suite: 3,271 passed,
+eight skipped. Editable install, compileall, package/CLI imports and whitespace
+checks passed. Existing multiprocessing/fork warnings remain. No production DB,
+allocation, submitted job or frozen generation fingerprint was changed manually.
 
 ## Supplied reference energies independent of calculation settings (2026-11-30)
 

@@ -112,7 +112,7 @@ def site_candidates(parent, history, uid, cfg):
     return [choices[key] for key in sorted(choices)]
 
 
-def plan_parent(db, job, cfg, checker, deadline, *, probe_fn=None):
+def plan_parent(db, job, cfg, checker, deadline, *, probe_fn=None, candidates_fn=None):
     """Journal probe decisions before generation; commit them in bounded groups."""
     row=database.growth_parent(db,job['parent_pose'])
     parent=Chem.MolFromMolBlock(row['molblock'],removeHs=False)
@@ -145,7 +145,7 @@ def plan_parent(db, job, cfg, checker, deadline, *, probe_fn=None):
                                 report.update(budget_interrupted=True,crem_radius_attempts=attempts)
                                 buffer.save(uid,report)
                                 return
-                            candidates=site_candidates(parent,history,uid,cfg | {'crem-radius':radius})
+                            candidates=(candidates_fn or site_candidates)(parent,history,uid,cfg | {'crem-radius':radius})
                             attempts.append(dict(radius=radius,candidate_count=len(candidates)))
                             if len(candidates)>100 or radius==1:
                                 report.update(crem_candidates=candidates,crem_radius=radius,

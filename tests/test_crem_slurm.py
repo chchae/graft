@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import time
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -94,6 +95,90 @@ def test_crem_slurm_products_match_local_including_exclusions(growth_project,tmp
             remote.close()
 
 
+def test_node_crem_candidates_match_local_and_resume_after_lost_reply(growth_project,tmp_path,monkeypatch):
+    cfg=growth_project
+    db,_=stage.prepare_project(cfg)
+    database.growth_start_session(db,cfg)
+    row=database.growth_parent(db,1)
+    parent=stage.restore_parent(row)
+    sites=crem_growth.candidate_sites(parent,row['history'])
+    expected={uid:crem_growth.site_candidates(parent,row['history'],uid,cfg) for uid in sites}
+    assert any(expected.values())
+    calls=[]
+    with node(cfg,tmp_path/'native-candidates',monkeypatch):
+        remote=slurm.SlurmSearch(socket.gethostname(),cfg)
+        try:
+            monkeypatch.setattr(crem_growth,'site_candidates',Mock(side_effect=AssertionError('No local candidates')))
+            def candidates(parent,history,uid,settings):
+                result=remote.crem_candidates(parent,history,uid,settings)
+                assert result==expected[uid]
+                calls.append(uid)
+                if len(calls)==2:
+                    raise slurm.RemoteCalculationError('lost candidate reply')
+                return result
+            def plan():
+                crem_growth.plan_parent(db,dict(parent_pose=1),cfg,None,time.time()+60,
+                    probe_fn=lambda *a:dict(status='PASS',reason='synthetic',pose=None),
+                    candidates_fn=candidates)
+            with pytest.raises(slurm.RemoteCalculationError,match='lost candidate reply'):
+                plan()
+            saved=database.growth_parent(db,1)
+            assert saved['plan'] is None
+            assert saved['probes'][sites[0]]['crem_candidates']==expected[sites[0]]
+            assert 'crem_candidates' not in saved['probes'][sites[1]]
+            assert saved['probes'][sites[1]]['status']=='PASS'  # Transport is not UNRESOLVED.
+            plan()
+            saved=database.growth_parent(db,1)
+            assert saved['plan']['operations']==[op for uid in sites for op in expected[uid]]
+            assert calls==[sites[0],sites[1],*sites[1:]]
+            plan()  # Saved candidate pools must never be recalculated.
+            assert calls==[sites[0],sites[1],*sites[1:]]
+        finally:
+            remote.close()
+
+
+def test_node_crem_library_error_retains_radius_history_and_calculator(growth_project,tmp_path,monkeypatch):
+    cfg=growth_project
+    db,_=stage.prepare_project(cfg)
+    database.growth_start_session(db,cfg)
+    cfg=cfg | {'crem-radius':3}
+    def candidates(parent,history,uid,settings):
+        if settings['crem-radius']==2:
+            raise sqlite3.OperationalError('no such table: radius2')
+        return []
+    monkeypatch.setattr(crem_growth,'site_candidates',candidates)
+    with node(cfg,tmp_path/'native-error',monkeypatch):
+        remote=slurm.SlurmSearch(socket.gethostname(),cfg)
+        try:
+            monkeypatch.setattr(crem_growth,'site_candidates',Mock(side_effect=AssertionError('No local candidates')))
+            crem_growth.plan_parent(db,dict(parent_pose=1),cfg,None,time.time()+60,
+                probe_fn=lambda *a:dict(status='PASS',reason='synthetic',pose=None),
+                candidates_fn=remote.crem_candidates)
+            saved=database.growth_parent(db,1)
+            assert saved['plan']['total']==0
+            for report in saved['probes'].values():
+                assert report['status']=='UNRESOLVED' and report['failed_stage']=='crem_generation'
+                assert report['reason']=='no such table: radius2'
+                assert report['crem_radius_attempts']==[dict(radius=3,candidate_count=0)]
+                assert 'crem_candidates' not in report
+            # A scientific error must not kill the persistent calculator.
+            row=database.growth_parent(db,1)
+            assert remote.crem_candidates(stage.restore_parent(row),row['history'],
+                                          row['history']['attachments'][0],cfg)==[]
+        finally:
+            remote.close()
+
+
+@pytest.mark.parametrize('reply',[None, [], {}, {'candidates':None}, {'candidates':[{}]}])
+def test_bad_candidate_reply_retains_claim_without_scientific_failure(monkeypatch,reply):
+    remote=slurm.SlurmSearch('unused',{})
+    monkeypatch.setattr(remote,'exchange',lambda request:reply)
+    mol=Chem.MolFromSmiles('C')
+    monkeypatch.setattr(slurm.provenance,'snapshot',lambda *a:{})
+    with pytest.raises(slurm.RemoteCalculationError,match='claim retained'):
+        remote.crem_candidates(mol,{},'site',{'crem-radius':1})
+
+
 def test_calculator_rejects_crem_version_or_changed_exclusion_before_ready(growth_project,tmp_path):
     cfg=growth_project
     cfg['runtime-versions']=stage.versions() | {'crem':'wrong-version'}
@@ -126,6 +211,7 @@ def test_integrated_slurm_two_iterations_preserve_parent_constraints_and_complet
                 patch.setattr(stage,'load_library',Mock(side_effect=AssertionError('No SMI library for CReM')))
                 patch.setattr(stage,'BumpChecker',Mock(side_effect=AssertionError('No local geometry calculation')))
                 patch.setattr(crem_growth,'methyl_probe',Mock(side_effect=AssertionError('Probe must run on node')))
+                patch.setattr(crem_growth,'site_candidates',Mock(side_effect=AssertionError('Candidates must run on node')))
                 patch.setattr(product,'evaluate_product',Mock(side_effect=AssertionError('Product must run on node')))
                 yield session
             assert session.result['stop_reason']=='exhausted'
@@ -144,6 +230,13 @@ def test_integrated_slurm_two_iterations_preserve_parent_constraints_and_complet
     with database.connect(args.db_path) as conn:
         histories=[json.loads(r[0]) for r in conn.execute('SELECT history FROM crem_compound_pose WHERE iteration=2')]
     assert histories and all(h['constraint_reference']['compound_id'] in ids for h in histories)
+    # The integrated policy is active through real node TCP calculations too.
+    # 2D candidates have no 3D pose until a worker reserves a diverse batch.
+    growth_db=args.output/'iter02/02-generate/crem/combichem3d.sqlite'
+    with database.connect(growth_db) as conn:
+        report=json.loads(conn.execute('SELECT report FROM combichem3d_crem_selection').fetchone()[0])
+        assert report['pool_count']<=10*args.target_count
+        assert conn.execute('SELECT SUM(accepted),SUM(reserved) FROM combichem3d_crem_parent').fetchone()==(saved['population_count'],0)
     assert calls==[1,2]
     # Completed generation skips allocation and all fresh fingerprint checks.
     generate._run_stage(args,2)

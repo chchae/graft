@@ -3,6 +3,7 @@ import json
 import hashlib
 from importlib.metadata import version
 import logging
+import sqlite3
 from pathlib import Path
 import sys
 import time
@@ -50,6 +51,27 @@ def serve(incoming, outgoing):
     for line in incoming:
         request=json.loads(line)
         kind = request.get('kind')
+        if kind == 'crem_candidates':
+            from graft.chemistry.combichem3d.crem_growth import site_candidates
+            try:
+                if cfg.get('generation-backend') != 'crem':
+                    raise ValueError('CReM candidates require the CReM backend')
+                radius = request['radius']
+                if type(radius) is not int or not 1 <= radius <= cfg['crem-radius']:
+                    raise ValueError('CReM candidate radius outside configured range')
+                parent = Chem.MolFromMolBlock(request['molblock'],removeHs=False)
+                if parent is None:
+                    raise ValueError('Invalid CReM candidate parent')
+                parent = provenance.restore(parent,request['history'])
+                candidates = site_candidates(parent,request['history'],request['uid'],
+                                             cfg | {'crem-radius':radius})
+                result = dict(candidates=candidates)
+            except (ValueError,RuntimeError,sqlite3.Error) as exc:
+                # Scientific/library errors retain the existing UNRESOLVED
+                # policy. Transport failures never become scientific results.
+                result = dict(crem_error=str(exc))
+            print(json.dumps(result),file=outgoing,flush=True)
+            continue
         if kind in ('batch', 'properties', 'baseline'):
             if evaluator is None:
                 from graft.chemistry.combichem3d.evaluation import Evaluator

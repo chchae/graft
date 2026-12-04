@@ -245,6 +245,20 @@ class SlurmSearch(RemoteSearch):
             result['pose'] = provenance.restore(pose,dict(history,pose_coordinates=result.pop('coordinates')))
         return result
 
+    def crem_candidates(self, parent, history, uid, cfg):
+        result = self.exchange(dict(kind='crem_candidates',molblock=Chem.MolToMolBlock(parent),
+            history=provenance.snapshot(parent,history),uid=uid,radius=cfg['crem-radius']))
+        if not isinstance(result,dict):
+            raise RemoteCalculationError('Invalid CReM candidate response; claim retained')
+        if set(result) == {'crem_error'} and isinstance(result['crem_error'],str):
+            raise RuntimeError(result['crem_error'])
+        if (set(result) != {'candidates'} or not isinstance(result['candidates'],list) or
+                any(not isinstance(row,dict) or row.get('site') != uid or
+                    not all(isinstance(row.get(key),str) for key in ('fragment','crem_smiles'))
+                    for row in result['candidates'])):
+            raise RemoteCalculationError('Invalid CReM candidate response; claim retained')
+        return result['candidates']
+
     def probe(self, parent, history, uid, checker, cfg, seed, deadline=float('inf')):
         return self.exchange(dict(kind='methyl_probe',molblock=Chem.MolToMolBlock(parent),
                 history=provenance.snapshot(parent,history),uid=uid,seed=seed,deadline=deadline))

@@ -10,6 +10,13 @@ import tomllib
 
 
 _project_license_servers = None
+CREM_CANDIDATE_SELECTION = {
+    'policy': 'balanced_2d_diverse_3d_v1',
+    'pool_multiplier': 10,
+    'fingerprint_radius': 2,
+    'fingerprint_bits': 2048,
+    'global_anchors': 256,
+}
 GLIDE_SLURM_MEMORY_MB = 2048
 GLIDE_LICENSE_RETRY_DELAY_SECONDS = 30
 GLIDE_LICENSE_RETRY_CPUS = 1
