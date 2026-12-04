@@ -1,5 +1,17 @@
 # Independent Graft reconstruction prompt
 
+## Double newly planned shared Glide batches (2026-12-04)
+
+For new ordinary shared Glide plans, use twice the existing RotB/runtime-derived
+prepared-state target, applying the multiplier after the existing runtime/base
+cap calculation. Increase the minimum original compounds per batch from 10 to
+20. Preserve complete LigPrep state sets, separate references, and same-reference
+tail merging; a whole smaller reference remains together. This supersedes the
+earlier minimum-10 policy for new plans. Keep existing frozen queued/submitted/
+uncertain plans, JobIds and scientific results unchanged. Do not automatically
+repack them. Preserve docking conditions, timeout, CPU/memory/license budgets,
+native verification and restart recovery.
+
 ## Supplied reference energies independent of calculation settings (2026-11-30)
 
 On fresh reference import, store finite supplied Amber, Prime and MD-GBSA

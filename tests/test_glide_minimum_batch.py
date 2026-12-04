@@ -96,14 +96,42 @@ def test_enrollment_passes_minimum_and_keeps_frozen_plan(project,monkeypatch,cap
                (dict(group_dir=other,reference_id=20,compounds=[(4,),(5,)]),other/'ligprep_group.maegz')]
     inputs = {10:group/'glide_10.in',20:other/'glide_20.in'}
     shared.enroll(args,1,entries,inputs,75)
-    assert [r['min_compounds'] for r in requests] == [10,10]
-    assert 'minimum 10 compounds/batch' in capsys.readouterr().out
+    assert [r['min_compounds'] for r in requests] == [20,20]
+    assert [r['batch_size'] for r in requests] == [6,6]
+    assert 'minimum 20 compounds/batch' in capsys.readouterr().out
     frozen = database.glide_license_retries(args.db_path,1)
     assert [(t['reference_id'],t['payload']['ids']) for t in frozen] == [(10,[1,2,3]),(20,[4,5])]
-    monkeypatch.setattr(shared,'GLIDE_SHARED_MIN_COMPOUNDS',20)
+    monkeypatch.setattr(shared,'GLIDE_SHARED_MIN_COMPOUNDS',40)
     with pytest.raises(RuntimeError,match='plan changed'):
         shared.enroll(args,1,entries,inputs,75)
     assert database.glide_license_retries(args.db_path,1) == frozen
+
+
+def test_doubled_enrollment_halves_jobs_without_splitting_compound_states(project,monkeypatch):
+    args,root,group=project
+    (group/'glide_job.json').unlink()
+    ids=list(range(1000,1108))
+    ligands=group/'ligprep_group.maegz'
+    write_poses(ligands,[Pose(cid) for _ in range(2) for cid in ids])
+    with database.connect(args.db_path) as conn:
+        conn.executemany("INSERT INTO compound(id,name,smiles,iteration,state,similar_to) "
+                         "VALUES(?,?, 'CC',1,'glide_running',10)",
+                         [(cid,f'CMPID_{cid}') for cid in ids])
+    before=native.ordinary_plan(dict(input=str(group/'glide_10.in'),ligands=str(ligands),
+        ids=ids,batch_size=27,min_compounds=10),structures())
+    assert len(before['tasks'])==8
+    monkeypatch.setattr(shared.database,'glide_observed_batch_size',lambda *a:27)
+    shared.enroll(args,1,[(dict(group_dir=group,reference_id=10,compounds=[(cid,) for cid in ids]),ligands)],
+                  {10:group/'glide_10.in'},39)
+    tasks=database.glide_license_retries(args.db_path,1)
+    assert len(tasks)==4
+    assert [len(t['payload']['ids']) for t in tasks]==[27]*4
+    assert [len(t['payload']['indices']) for t in tasks]==[54]*4
+    assert [cid for t in tasks for cid in t['payload']['ids']]==ids
+    assert sorted(index for t in tasks for index in t['payload']['indices'])==list(range(1,217))
+    for task in tasks:
+        assert task['reference_id']==10
+        assert {ids[(index-1)%len(ids)] for index in task['payload']['indices']}==set(task['payload']['ids'])
 
 
 def test_minimum_is_part_of_source_fingerprint_even_for_small_references(project):

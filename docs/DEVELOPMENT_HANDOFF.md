@@ -1,5 +1,25 @@
 # Graft Development Handoff
 
+## Double newly planned shared Glide batches (2026-12-04)
+
+The user requested approximately twice as many original compounds per Glide
+subjob. Shared enrollment now multiplies the existing adaptive state target by
+two after runtime estimation/base capping (e.g. 27 -> 54 states), and uses a
+20-compound minimum instead of 10. Constants remain in config.py; enrollment
+logs baseline and multiplier. Whole molecule states, reference separation and
+tail merging remain unchanged. Existing pending/running/uncertain plans are
+frozen and untouched; new worker enrollment applies the change. Base RotB,
+runtime feedback, docking protocol, native timeout and resource budgets remain.
+SPEC and REBUILD_PROMPT record the superseding new-plan policy.
+
+Verification: all 364 Glide tests passed in an isolated staged checkout,
+including a regression in which 108
+two-state molecules use four 54-state jobs instead of eight baseline jobs,
+without losing/splitting any state, and existing frozen-plan rejection coverage.
+Compileall, package/CLI imports and scoped whitespace checks passed. Production
+queues/jobs/results were not modified. Tests verify packing and recovery, not
+native scientific accuracy, throughput or completion within the timeout.
+
 ## Supplied reference energies independent of calculation settings (2026-11-30)
 
 The user explicitly requested code-level score import regardless of

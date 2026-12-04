@@ -1,5 +1,23 @@
 # Graft specification
 
+## Double newly planned shared Glide batches (2026-12-04)
+
+**Confirmed user request:** approximately double original compounds per Glide
+subjob. For newly enrolled ordinary shared plans, calculate the existing
+RotB/runtime-derived prepared-state baseline first, then multiply it by two.
+The minimum original-compound count increases from 10 to 20, superseding the
+2026-11-20 minimum for new plans. For example, a 27-state baseline now targets
+54 states. Packing still keeps every LigPrep state of a molecule together,
+never mixes references, and merges undersized tails within their reference.
+Whole reference groups smaller than 20 remain together.
+
+Keep the base RotB formula, preceding-iteration runtime estimation, scientific
+inputs, docking constraints, scores, native timeout, CPU/memory/license budgets
+and recovery unchanged. Scaling is applied after runtime estimation and its
+base cap. Existing frozen pending/running/uncertain plans are not repacked or
+reset; the new policy takes effect when a worker enrolls a new reference plan.
+Larger jobs may run longer; packing tests do not certify native throughput.
+
 ## Import supplied reference energies independently of calculation settings (2026-11-30)
 
 **Confirmed user requirement:** when reference poses contain Amber, Prime or

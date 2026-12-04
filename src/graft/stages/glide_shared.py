@@ -13,7 +13,7 @@ import time
 
 from graft import _core as c, database
 from graft.config import (GLIDE_SHARED_CPU_RESERVATION, GLIDE_SHARED_TARGET_SECONDS,
-                          GLIDE_SHARED_MIN_COMPOUNDS,
+                          GLIDE_SHARED_MIN_COMPOUNDS, GLIDE_SHARED_BATCH_MULTIPLIER,
                           GLIDE_SHARED_QUERY_WORKERS, GLIDE_SHARED_PREPARE_WORKERS,
                           GLIDE_SHARED_ADMISSION_WAVE, GLIDE_SHARED_POLL_SECONDS,
                           GLIDE_SLURM_MEMORY_MB, GLIDE_LICENSE_RETRY_DELAY_SECONDS,
@@ -28,8 +28,10 @@ from graft.stages._logging import work_started
 
 
 def enroll(args, iteration, entries, inputs, default_batch):
-    target = database.glide_observed_batch_size(args.db_path, iteration, default_batch, GLIDE_SHARED_TARGET_SECONDS)
+    baseline = database.glide_observed_batch_size(args.db_path, iteration, default_batch, GLIDE_SHARED_TARGET_SECONDS)
+    target = baseline * GLIDE_SHARED_BATCH_MULTIPLIER
     print(f'Glide shared queue: adaptive target {target} prepared states/batch; '
+          f'{GLIDE_SHARED_BATCH_MULTIPLIER}x baseline {baseline}; '
           f'minimum {GLIDE_SHARED_MIN_COMPOUNDS} compounds/batch within each reference '
           '(smaller references stay together); complete compound state sets stay together.', flush=True)
     for job, ligands in entries:
