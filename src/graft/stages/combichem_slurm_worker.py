@@ -127,7 +127,15 @@ def worker_loop(db, cfg, iteration):
                             exhausted = True
                             break
                         if job['kind']=='wait':break
-                        if job['kind'] in ('input','frame','plan','crem_pool','crem_select'):
+                        if job['kind']=='crem_select':
+                            # Selection owns no calculator connection. Publish
+                            # the next reserved batch while existing searches
+                            # run, otherwise every owner drains after one batch
+                            # and its remaining node slots stay idle.
+                            bookkeeping(job)
+                            stopping = database.growth_should_stop(db)
+                            continue
+                        if job['kind'] in ('input','frame','plan','crem_pool'):
                             deferred = job
                             break
                         slot = available.pop()

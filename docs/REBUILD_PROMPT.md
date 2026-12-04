@@ -1,5 +1,12 @@
 # Independent Graft reconstruction prompt
 
+In Slurm claim owners, execute claimed `crem_select` while existing product
+batches run, so diversity selection can replenish all assigned calculator slots.
+Selection uses SQLite and no calculator connection. Preserve its single token,
+balanced quotas/global anchors and bounded result/error draining. Continue to
+drain before input/frame/plan/pool bookkeeping that can reuse calculator clients.
+Do not reset live work or bypass frozen-source checks for deployment.
+
 Validate CReM 3D result identity against its frozen 2D candidate by equal molecular
 graphs (preserving isotope, charge and bond order) and chirality-aware matching
 of candidate-specified stereo. Allow assignment of previously unspecified stereo;

@@ -1,5 +1,24 @@
 # Graft specification
 
+## Supply CReM selections without draining active Slurm batches (2026-12-04)
+
+**Observed bug / implementation correction:** iter02 job 517724 allocated two
+192-core nodes, but a DB snapshot contained only 12 running product batches.
+Both calculator pools existed with 192-core process affinities. A short process
+CPU sample showed cpu1 nearly idle and cpu2 using about nine cores. Claim owners
+deferred `crem_select` until all their active batches completed, serializing
+replenishment and leaving most calculator slots unused.
+
+Run the worker-owned, SQLite-claimed `crem_select` immediately while previous
+native batches continue; it uses no calculator connection. Keep input/frame/plan
+and pool bookkeeping behind the existing drain barrier. Preserve selection tokens,
+balanced accepted+reserved quotas, global anchors, scientific calculations,
+ordinal order within batches, bounded result journals and error draining. This
+removes a supply barrier; it does not guarantee full occupancy during planning,
+pool construction, serialized selection, insufficient work or final drainage.
+Existing running workers retain loaded code. Preserve frozen source checks and
+live jobs/results; do not rehash an incomplete generation to apply this fix.
+
 ## CReM result identity and unspecified stereochemistry (2026-12-04)
 
 **Observed bug / implementation correction:** a frozen 2D candidate can have an

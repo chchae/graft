@@ -1,5 +1,44 @@
 # Graft Development Handoff
 
+## Replenish Slurm CReM batches during active searches (2026-12-04)
+
+Read-only inspection of iter02 job 517724 confirmed 384 allocated CPUs, 192
+calculator processes per node with 192-core affinities, but only 12 DB-running
+batches at the snapshot. A three-second process sample found cpu1 near idle and
+cpu2 about nine core equivalents. The Slurm claim-owner loop deferred each
+crem_select until its active searches drained. Because available slots are popped
+from the end, sparse dispatch also favored cpu2, though both pools were healthy.
+
+combichem_slurm_worker.py now executes the claimed selection in the owner while
+existing searches run. It needs no native client. Other planning/input/frame/pool
+jobs retain the drain barrier. Selection transactions, seeds, scores, quotas,
+anchors, journal/cursor persistence and failure draining are unchanged. Check the
+stop state after selection before claiming further work. A four-calculator test
+requires both simulated nodes to start all slots before any batch can finish,
+then checks exactly-once results, equal parent acceptance and zero reservations.
+It exercises scheduling/persistence, not native scientific throughput.
+
+Verification: 577 CReM/combichem tests passed, one native opt-in test skipped;
+compileall, package/CLI imports and whitespace checks passed. Existing Python
+fork deprecation warnings remain.
+
+After the user stopped execution and explicitly requested a fresh iter02, native
+job 517724 was verified CANCELLED and driver/stage locks were acquired. Archived
+iter02 and the original main DB under examples/egfr-crem/backups/
+iter02-reset-20261204-150151; removed only five iter02 plan/workspace/timing rows.
+All other table contents, including iter01's 367 compounds and scientific scores,
+were verified unchanged. The driver then selected iteration 2. No saved source
+fingerprint was rehashed and no native job was submitted by this maintenance.
+
+The user's restarted job 517725 demonstrated the fix at production scale:
+15:06:37-15:07:28 KST, 375-383 active batches; five ten-second process-CPU samples
+averaged approximately 160/192 cores on cpu1 and 183/192 on cpu2 (89% overall).
+No worker-error events or quota violations were observed. The 108,585-candidate
+2D pool still took 138 seconds of serial coordinator preparation before 3D work.
+This is short-window utilization evidence, not a controlled whole-run speedup
+or scientific accuracy benchmark. Loaded workers retain their existing code;
+incomplete generations still obey frozen-source compatibility checks.
+
 ## CReM stereo refinement persistence fix (2026-12-04)
 
 Production iter01 journals exposed a literal-SMILES identity check rejecting 3D

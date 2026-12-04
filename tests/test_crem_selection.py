@@ -274,3 +274,39 @@ def test_stereo_refinement_journal_replay_preserves_identity_and_quota(balanced)
         assert conn.execute('SELECT smiles,state FROM combichem3d_crem_candidate WHERE parent_pose=? AND ordinal=?',
                             (batch['parent_pose'],ordinal)).fetchone()==(expected,'done')
         assert conn.execute('SELECT COUNT(*) FROM compound WHERE smiles=?',(actual,)).fetchone()==(1,)
+
+
+def test_slurm_selection_fills_both_nodes_before_first_batch_completes(balanced,monkeypatch):
+    """A batch cannot finish until all four assigned calculator slots start."""
+    import threading
+    from graft.stages import combichem_slurm_worker as worker
+    db,cfg=balanced
+    prepare_pool(db,cfg)
+    cfg.update({'batch-size':1,'coordinator-processes':1,'slurm-worker-index':0,
+                'slurm-allocated-hosts':{'cpu1':2,'cpu2':2}})
+    with database.connect(db) as conn:
+        parents={json.loads(h)['lineage_id']:pid for pid,h in
+                 conn.execute('SELECT id,history FROM combichem3d_pose WHERE generated=0')}
+    barrier=threading.Barrier(4,timeout=5)
+    started=[]
+    class Calculator:
+        def __init__(self,host,cfg):self.host=host
+        def probe(self,*args,**kwargs):raise AssertionError('Already planned')
+        def select_mcs(self,*args,**kwargs):raise AssertionError('Already planned')
+        def exchange(self,request,product):
+            assert request['kind']=='batch'
+            started.append(self.host)
+            barrier.wait()
+            job={'parent_pose':parents[request['history']['lineage_id']]}
+            for ordinal in range(request['cursor'],request['stop']):
+                _,report,payload=outcome(db,job,ordinal)
+                product(dict(_product=ordinal,report=report,payload=payload))
+            return {'batch_done':True}
+        def close(self):pass
+    monkeypatch.setattr(worker,'SlurmSearch',Calculator)
+    worker.worker_loop(db,cfg,1)
+    assert sorted(started)==['cpu1','cpu1','cpu2','cpu2']
+    with database.connect(db) as conn:
+        assert conn.execute('SELECT attempted,unique_count FROM combichem3d_run').fetchone()==(4,4)
+        assert conn.execute('SELECT accepted,reserved FROM combichem3d_crem_parent ORDER BY parent_pose').fetchall()==[(2,0),(2,0)]
+        assert conn.execute("SELECT COUNT(*) FROM combichem3d_batch WHERE state!='done'").fetchone()==(0,)
