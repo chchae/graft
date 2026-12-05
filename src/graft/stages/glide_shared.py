@@ -181,10 +181,8 @@ def _admit(args, iteration, root, future, capacity_hint):
         return
     if future.done():
         future.result()
-    started = time.monotonic()
     try:
         with submission_batch(args.schrodinger) as (_, launch):
-            checked = time.monotonic()
             try:
                 inventory = license_capacity(args.schrodinger)
             except (OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -215,9 +213,8 @@ def _admit(args, iteration, root, future, capacity_hint):
                 hosts[host] -= GLIDE_SHARED_CPU_RESERVATION
             free = min(max(0, capacity-len(active))+len(unlaunched), inventory['available'],
                        GLIDE_SHARED_ADMISSION_WAVE)
-            print(f'Glide shared pool: active={len(active)}, collecting={len(released)}, '
-                  f'capacity={capacity}, license_free={inventory["available"]}, '
-                  f'new_admissions<={free}, guard={checked-started:.2f}s.', flush=True)
+            print(f'Glide pool: running={len(active)}/{capacity}, collecting={len(released)}, '
+                  f'licenses={inventory["available"]}, submit<={free}.', flush=True)
             if inventory['available'] == 0:
                 print(f'Glide shared pool: waiting for free licenses; '
                       f'recheck in {getattr(args, "poll_interval", 30)}s.', flush=True)
