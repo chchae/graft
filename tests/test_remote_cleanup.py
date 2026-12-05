@@ -174,11 +174,34 @@ def test_md_archives_evidence_before_deleting_trajectory_and_recovers_reply(md_r
     assert native.md(request)['status'] == 'done'
 
 
-@pytest.mark.parametrize('status', ['RUNNING', 'FAILED', 'UNKNOWN'])
-def test_md_active_failed_or_uncertain_child_preserves_trajectory(md_run, status):
+@pytest.mark.parametrize('status', ['RUNNING', 'WAITING', 'UNKNOWN', None])
+def test_md_active_or_uncertain_child_preserves_trajectory(md_run, status):
     root, request, jobs = md_run
     jobs[1]['status'] = status
-    with pytest.raises(RuntimeError, match='active, failed or uncertain'):
+    with pytest.raises(RuntimeError, match='active or uncertain'):
+        native.md(request)
+    assert (root / 'replica01/md/md_trj/frame.dtr').exists()
+
+
+@pytest.mark.parametrize('status', ['FAILED', 'STOPPED', 'CANCELED'])
+def test_md_successful_parent_with_terminal_retry_child_can_be_collected(md_run, status):
+    root, request, jobs = md_run
+    jobs[1].update(status=status, statusChangeReason='KILLED_BY_PARENT', jobName='md_7')
+    jobs.append(dict(jobId='replacement', status='DONE', jobName='md_7'))
+    response = native.md(request)
+    request.update(action='delete', archive_sha256=response['sha256'])
+    assert native.md(request)['status'] == 'done'
+    assert not root.exists()
+
+
+@pytest.mark.parametrize('status', ['FAILED', 'STOPPED', 'CANCELED', 'RUNNING', 'UNKNOWN', None, 'missing'])
+def test_md_unsuccessful_or_missing_parent_preserves_trajectory(md_run, status):
+    root, request, jobs = md_run
+    if status == 'missing':
+        jobs.pop(0)
+    else:
+        jobs[0]['status'] = status
+    with pytest.raises(RuntimeError, match='parent is not DONE'):
         native.md(request)
     assert (root / 'replica01/md/md_trj/frame.dtr').exists()
 
@@ -293,6 +316,29 @@ def collected_md_run(md_run):
     return base, dict(kind='md_run', action='archive', base=str(base),
                       selection=request['selection'], receipts={'1': hashlib.sha256(
                           json.dumps(request, sort_keys=True).encode()).hexdigest()}), jobs
+
+
+def test_md_run_collects_recovered_tree_and_rechecks_before_delete(md_run, monkeypatch):
+    root, request, jobs = collected_md_run(md_run)
+    jobs.append(dict(jobId='old-attempt', status='CANCELED', statusChangeReason='KILLED_BY_PARENT'))
+    calls = []
+
+    def query(command, **kwargs):
+        calls.append(command)
+        return '\n'.join(map(json.dumps, jobs))
+
+    monkeypatch.setattr(native.subprocess, 'check_output', query)
+    response = native.md_run(request)
+    request.update(action='delete', archive_sha256=response['sha256'])
+    jobs[1]['status'] = 'RUNNING'
+    with pytest.raises(RuntimeError, match='active or uncertain'):
+        native.md_run(request)
+    assert root.exists()
+    jobs[1]['status'] = 'DONE'
+    assert native.md_run(request)['status'] == 'done'
+    assert not root.exists()
+    assert all(command == ['/suite/jsc', 'info', '--json', '--tree', 'md-parent'] for command in calls)
+    assert len(calls) == 3
 
 
 def test_completed_md_run_removes_helpers_after_archiving_and_recovers_lost_reply(md_run, tmp_path):

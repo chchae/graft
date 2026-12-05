@@ -1,5 +1,95 @@
 # Graft Development Handoff
 
+## Remaining reviewed refactoring completed (2026-12-05)
+
+The user's explicit continuation request extends the prior Prime/Glide delivery.
+The remaining DB, workflow SQL, pure chemistry and configuration boundaries are
+implemented and verified in `tmp/refactor-complete-20261205/candidate`, then
+applied to the working tree. That directory's `original` sibling preserves the
+starting tree. The complete runtime backup is `runtime-before`; `deployment.json`
+records each replaced runtime file and its before/after SHA256.
+
+- DB: 256 implementations extracted into seven domain modules behind the
+  unchanged 265 original API signatures. Decorators, generator/connection
+  lifetimes and retry boundaries stay in the facade. Explicit `_api` parameters
+  preserve current facade/core/enum/math hook lookup, including nested generators.
+  All 265 normalized bodies/decorators/signatures match the original AST.
+- Workflow SQL: 33 legacy cursor operations now use 30 narrowly named DB helpers.
+  Callers retain their original connections, cursors, parameters and commit order.
+  SQLite adapter setup and read-only CReM fragment-library validation remain in
+  their respective connection/library layers.
+- Chemistry: seven core decomposition functions delegate to a new pure LibInvent
+  implementation. Hydrogen fallback and retained-core queries share it; scaffold
+  refinement no longer imports workflow code. Legacy core/decorations and shared
+  fingerprint hooks remain supported. No scientific helper scripts were changed.
+- Config: the 237-line combichem loader is now a short orchestration function over
+  defaults/merge/generation/attachment-limit/path/execution helpers. Mutable
+  settings and live MD option re-reading remain. 148 before/after configurations
+  produce identical values or exception classes/messages.
+- Source fence: Slurm signature includes `_persistence/**/*.py`. An extracted DB
+  implementation edit invalidates identity. A same-path synthetic probe confirms
+  old != new and old == restored without any live native operation or hash reset.
+
+Candidate full suite: 3,334 passed, eight skipped; unchanged 352 warnings. New
+coverage includes isolated leaf imports, chemistry identity/round trips, current
+facade bindings in nested ranking expressions, caller-owned cursor transactions,
+configuration precedence/error order and the extracted-source fence. Compileall,
+CLI/package imports, five byte-identical CLI help comparisons and a complete
+wheel source/import/temp-DB smoke check pass. Mock/native-free tests do not
+establish scientific energy accuracy or production multi-host restart behavior.
+
+`agy-left` drafted the config decomposition in the candidate and provided prior
+boundary reviews, then reached its service quota; Codex finished review, fixes
+and all final verification. No further agent approval is pending.
+
+Runtime deployment/restore manifests and the full original source snapshot are
+under `tmp/refactor-complete-20261205/`. Source changes affect incomplete CReM/
+Slurm restart compatibility. Keep source guards enabled: original-version resume
+uses the preserved original runtime. Never change production DBs, saved hashes,
+claims, jobs or results merely to admit new source. Installation evidence and
+post-install verification are recorded in `refactoring/PROGRESS.md`.
+
+## Prime flow / Glide completion incremental refactoring (2026-12-05)
+
+The user approved execution of the reviewed incremental plan. This delivery
+applies the first bounded Prime flow extraction and a recovery-owned Glide
+supervisor gate. It does not claim completion of the broader DB/config split.
+
+* `stages/prime_gbsa_flow.py` owns the four existing Prime orchestration bodies.
+  `_core` retains their signatures and supplies an explicit legacy namespace;
+  late hook lookup and async callbacks captured before `load_job` remain exact.
+  Three unchanged SQL read blocks remain as `_core` query bridges to avoid
+  changing the fingerprinted database implementation during active runs.
+* `glide_recovery.supervisor_completion_reason` owns the former driver Glide
+  evidence branch including its active-job check. The driver passes its current
+  guard binding, immediately returns the gate result and preserves exception
+  text. Cleanup receipt, uncertain identity and uncollected timeout evidence
+  short-circuit native suite lookup. Native query errors propagate unchanged.
+
+Baseline: 3,297 tests passed, eight skipped. Added coverage exercises Prime
+publication failure before manifest retirement, flow import without workflow
+I/O, and direct Glide gate query ordering/binding/record-scope contracts. The
+39 Prime/follow-up contracts also pass against a pre-change core source overlay.
+The initial full run exposed eager suite lookup in the new gate; it was corrected
+without changing the existing test expectation, and suite-less local-evidence
+cases now cover the edge explicitly. Herdr `agy-left` reviewed both boundaries.
+
+Source audit: all 85 prior top-level core function signatures are preserved;
+the four moved bodies are AST-identical after reversing only the explicit
+legacy namespace and three SQL callbacks. All other existing core functions
+and SQL literals are unchanged. CLI help comparisons cover five entry points.
+Of 125 pre-existing Python source files, 122 remain byte-identical; only core,
+driver and glide_recovery changed. Scientific helper generators, database.py,
+config.py, all combichem source/fingerprint implementations and native helpers
+remain unchanged. Production DBs, inputs, jobs and scientific results were not
+reset or modified. Tests do not establish real native energy equivalence.
+
+Validation logs/audits and the pre-change source snapshot are under
+`/tmp/graft-refactor-20261205*`; final test/package results are recorded in
+`docs/refactoring/PROGRESS.md`. The broad core reverse hooks remain deliberately
+supported. No ORM, common scheduler/transport framework, immutable configuration
+rewrite or scientific policy change was introduced.
+
 ## Replenish Slurm CReM batches during active searches (2026-12-04)
 
 Read-only inspection of iter02 job 517724 confirmed 384 allocated CPUs, 192
@@ -164,6 +254,36 @@ eight skipped. Editable install, compileall, package/CLI imports and whitespace
 checks passed. Existing multiprocessing/fork warnings remain. No production DB,
 allocation, submitted job or frozen generation fingerprint was changed manually.
 
+## Collect MD runs with recovered native child attempts (2026-12-03)
+
+**Observed runtime evidence:** iteration 1 committed MD-GBSA scores but the next
+worker stopped at remote cleanup. A read-only JobServer tree query for CMPID_104
+showed parent `ec2fc38b-eeaf-11f1-b9b1-3cecef0ebb4e` DONE after node requeue,
+an older md_7 child CANCELED / KILLED_BY_PARENT, and a replacement md_7 DONE.
+Scientific collection already accepts a DONE parent with all children terminal;
+cleanup incorrectly required every historical child attempt to be DONE.
+
+**Implementation correction:** compound and final-run cleanup query the complete
+native tree with `jsc info --json --tree`. Require the saved parent DONE and every
+returned child terminal (DONE, FAILED, STOPPED or CANCELED), matching existing
+scientific collection. This supersedes the historical all-children-DONE cleanup
+wording for successful, verified, committed ensembles; it does not make failed
+parents or failed compounds eligible. Missing parents, live/unknown children,
+query errors, mismatched journals, uncollected evidence, locks and checksum errors
+still prevent deletion. Recheck at archive and delete, preserve durable receipts
+and recovery, and never reset jobs, scores, frozen helpers or selections.
+
+Regression coverage includes recovered terminal attempts, failed/missing parents,
+live/unknown children and a child becoming active between run archive and delete.
+**Verification:** 258 affected cleanup/MD tests passed; compileall, package/CLI
+imports and scoped whitespace checks passed. The corrected predicate also passed
+a real read-only query of CMPID_104's native tree. No manual production DB edits,
+job submissions, cancellations or cleanup requests were performed. At inspection,
+37 ensembles were committed, 12 remote cleanup acknowledgments remained pending,
+and no matching local driver/MD worker process was found. Recovery therefore
+requires the project controller to run again. These status/transport checks do
+not validate scientific calculations.
+
 ## Supplied reference energies independent of calculation settings (2026-11-30)
 
 The user explicitly requested code-level score import regardless of
@@ -200,6 +320,22 @@ contains claimed MD work; no live rows, selections or native jobs were changed.
 The correction applies to fresh initialization, not live backfill, and verifies
 storage/reuse rather than scientific accuracy. No REBUILD_PROMPT requirement
 changes are needed.
+
+## Short Glide batch input name (2026-11-29)
+
+**Confirmed user request:** shorten `glide_license_retry.in`. Its historical
+name described license-failure recovery, but the shared queue now also uses the
+same preparer for ordinary first attempts. The filename alone does not indicate
+an actual license failure. New preparations use `glide.in`, with native outputs
+following that basename. Existing submissions retain their saved commands,
+JobIds, old input/output filenames and exact recovery behavior; do not rename
+live files, queue tables or run directories. Scientific input content and
+scheduling are unchanged.
+
+**Verification:** 105 affected Glide tests passed, including both old/new
+basename recovery, successful collection and license-failure requeueing.
+Compileall, package/CLI imports and scoped diff checks passed. No live files
+or native jobs were renamed or restarted.
 
 ## Configurable Schrödinger license servers (2026-11-29)
 

@@ -17,20 +17,11 @@ from graft.states import CompoundState as State
 
 
 def choose_iteration(args, requested):
+    from graft import database as _database_queries
     if requested is not None:
         return requested
     with c.open_sqlite(args.db_path) as conn:
-        row = conn.execute(
-            """
-            SELECT MIN(iteration)
-            FROM compound
-            WHERE iteration>0
-              AND (sa_score IS NULL OR (
-                  synthetic_feasibility IS NULL AND state IN (?, ?)
-              ))
-            """,
-            (State.GENERATED, State.SYNTHETIC_RUNNING),
-        ).fetchone()
+        row = _database_queries._legacy_synthetic_pending_iteration(conn, (State.GENERATED, State.SYNTHETIC_RUNNING)).fetchone()
     return row[0] if row else None
 
 
@@ -64,6 +55,7 @@ def _read_results(result_file):
 
 
 def process_iteration(args, iteration):
+    from graft import database as _database_queries
     if not args.synthetic_feasibility_enabled:
         raise RuntimeError(
             "Enable synthetic-feasibility-enabled in the project TOML to run this stage."
@@ -88,16 +80,7 @@ def process_iteration(args, iteration):
         database.apply_sa_filter(args.db_path, iteration, args.target_count, args.sa_accepted_ratio)
 
     with c.open_sqlite(args.db_path) as conn:
-        compounds = conn.execute(
-            """
-            SELECT id, smiles
-            FROM compound
-            WHERE iteration=? AND synthetic_feasibility IS NULL
-              AND state IN (?, ?)
-            ORDER BY id
-            """,
-            (iteration, State.GENERATED, State.SYNTHETIC_RUNNING),
-        ).fetchall()
+        compounds = _database_queries._legacy_synthetic_candidate_rows(conn, (iteration, State.GENERATED, State.SYNTHETIC_RUNNING)).fetchall()
     if not compounds:
         return 0
 
@@ -168,17 +151,7 @@ def process_iteration(args, iteration):
 
         with c.open_sqlite(args.db_path) as conn:
             for smiles, feasible in results.items():
-                cursor = conn.execute(
-                    """
-                    UPDATE compound
-                    SET synthetic_feasibility=?, state=?,
-                        failed_stage=NULL, failure_message=NULL,
-                        modified_at=CURRENT_TIMESTAMP
-                    WHERE id=? AND state=?
-                      AND synthetic_feasibility IS NULL
-                    """,
-                    (feasible, State.GENERATED, by_smiles[smiles], State.SYNTHETIC_RUNNING),
-                )
+                cursor = _database_queries._legacy_store_synthetic_result(conn, (feasible, State.GENERATED, by_smiles[smiles], State.SYNTHETIC_RUNNING))
                 if cursor.rowcount != 1:
                     raise RuntimeError(
                         f"Could not persist synthetic feasibility for compound "
@@ -202,14 +175,12 @@ def process_iteration(args, iteration):
 
 
 def import_results(args, iteration, result_file):
+    from graft import database as _database_queries
     if iteration is None or iteration <= 0:
         raise RuntimeError("--import-results requires --iteration greater than zero.")
     results = _read_results(Path(result_file))
     with c.open_sqlite(args.db_path) as conn:
-        compounds = conn.execute(
-            "SELECT id, smiles FROM compound WHERE iteration=? ORDER BY id",
-            (iteration,),
-        ).fetchall()
+        compounds = _database_queries._legacy_iteration_molecule_rows(conn, (iteration,)).fetchall()
     by_smiles = {}
     for compound_id, smiles in compounds:
         canonical = c.canonicalize_smiles(smiles)

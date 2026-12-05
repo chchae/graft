@@ -3,9 +3,10 @@ import re
 
 from rdkit import Chem
 
-from graft import _core
-from graft.chemistry.combichem import _retained_core_query
-from graft.chemistry.libinvent_decorations import decompose, assemble_pair
+from graft.chemistry import libinvent_decomposition
+from graft.chemistry.libinvent_decomposition import retained_core_query as _retained_core_query
+from graft.chemistry.libinvent_decorations import assemble_pair
+from graft.chemistry.libinvent_decomposition import decompose_with_hydrogen as decompose
 
 
 def _round_trips(inputs, scaffold_smiles):
@@ -56,9 +57,9 @@ def reduce_to_two_attachments(inputs, inferred_smarts, previous, docking_smarts)
     if not _round_trips(inputs, previous_smiles):
         raise RuntimeError('Previous two-attachment scaffold cannot exactly reassemble every selected elite.')
     mol = Chem.RemoveHs(Chem.Mol(inputs[0]['mol']))
-    layout = _core._scaffold_attachment_layout(previous_smiles)
+    layout = libinvent_decomposition._scaffold_attachment_layout(previous_smiles)
     _, sites, labels, dummies, _ = layout
-    matched = _core._match_elite_to_scaffold(mol, previous_smiles)
+    matched = libinvent_decomposition._match_elite_to_scaffold(mol, previous_smiles)
     match = matched[1]
     base = {match[i] for i in range(len(match)) if i not in dummies}
     automatic = Chem.MolFromSmarts(inferred_smarts)

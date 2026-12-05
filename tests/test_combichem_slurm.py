@@ -49,6 +49,22 @@ def test_slurm_configuration_and_generated_output_do_not_change_submission_ident
     assert slurm.signature(cfg,[])!=before
 
 
+def test_database_domain_source_change_invalidates_saved_submission_identity(project,monkeypatch):
+    _,cfg=project
+    before=slurm.signature(cfg,[])
+    original=Path.read_bytes
+    observed=[]
+    def changed(path):
+        data=original(path)
+        if path.parent.name=='_persistence' and path.name=='growth.py':
+            observed.append(path)
+            return data+b'\n# simulated implementation change\n'
+        return data
+    monkeypatch.setattr(Path,'read_bytes',changed)
+    assert slurm.signature(cfg,[])!=before
+    assert observed
+
+
 @pytest.mark.parametrize('line',[
     'slurm-time-limit = 0','slurm-memory-mb = -1','slurm-poll-seconds = 0',
     'slurm-poll-seconds = true','slurm-host = "-bad"','slurm-partition = "cpu;exit"',

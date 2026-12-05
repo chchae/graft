@@ -200,7 +200,7 @@ def prepare(request, structure):
         text, count = re.subn(r'^\s*'+key+r'\s+[^\n]+$', lambda m: key+' '+value, text, flags=re.M)
         if count != 1:
             raise ValueError('Ambiguous license retry input path')
-    target = folder/'glide_license_retry.in'
+    target = folder/'glide.in'
     pending_input = target.with_suffix('.pending')
     pending_input.write_text(text)
     pending_input.replace(target)

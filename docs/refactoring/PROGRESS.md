@@ -1,5 +1,102 @@
 # T1–T9 current progress
 
+## 2026-12-05 Git publication verification
+
+The publication includes the completed ownership refactoring and its regression
+coverage, existing Glide basename/MD cleanup recovery fixes, the compact Amber
+progress messages, and the user-requested `MAX_ITERATIONS 50` for new Glide
+inputs. Final source/test tree: **3,334 passed / 8 skipped / zero failures**
+(119.13 s; existing 352 warnings). Compileall, package/CLI imports and staged
+whitespace checks pass. Target-specific example settings, input deletions,
+production DB/output/job artifacts, AGENTS changes and local diagnostic bundles
+are excluded. Earlier wheel/hash audits describe their dated refactoring
+snapshot; subsequent requested logging/minimization changes are covered by this
+final test run. No new external scientific calculation was submitted to validate
+these changes.
+
+## 2026-12-05 completion of the reviewed follow-up
+
+The complete candidate is now **applied to the working tree**. Post-install full
+suite: **3,334 passed / 8 skipped / zero failures** (131.54 s; existing 352
+warnings). Compileall, imports, whitespace checks and isolated final-wheel
+imports/temporary-schema/chemistry smoke checks pass. All 136 installed runtime
+Python files match the final wheel; the 126 starting runtime files are either
+identical to their original or match their explicitly listed candidate changes.
+No production DB, target configuration, claim, job, output or saved hash was
+modified by this rollout.
+
+Recovery artifacts are under `tmp/refactor-complete-20261205/`:
+`original/` preserves the starting tree, `runtime-before/` preserves the runtime,
+and `deployment.json` records before/after source hashes. Run
+`python tmp/refactor-complete-20261205/restore-runtime.py --check` for a read-only
+integrity check. After stopping the relevant controller, `--restore` restores
+this continuation's original runtime for original-version job recovery. It
+refuses later source edits and never changes scientific data or job manifests.
+Actual restore/re-check and refusal of later edits were tested on an isolated
+copy; production restoration was not executed. The earlier Prime/Glide extraction
+remains part of that starting version. Logs and machine-readable audits are in
+the same artifact directory. This is a working-tree delivery, not a Git push or
+a real external-program scientific validation.
+
+All remaining reviewed ownership boundaries are implemented: DB domain modules
+behind the compatibility facade, workflow SQL delegation, pure LibInvent
+decomposition/refinement, focused combichem configuration helpers, and source
+fencing for extracted DB implementations. The earlier Prime/Glide boundary work
+remains in place. No ORM, universal scheduler, immutable settings rewrite,
+scientific protocol change or CReM tail-policy change was introduced.
+
+Candidate verification: **3,334 passed / 8 skipped**, versus **3,309 / 8** at the
+start of this continuation. All 265 original database API signatures, decorators
+and normalized function bodies match; 148 config cases match their original
+values/errors. The wheel contains every exact runtime source and passes isolated
+imports/temporary-schema/chemistry checks. Five CLI help entry points are
+byte-identical, and compileall/import checks pass. Existing warnings remain.
+
+Original sources, candidate, wheel and audits are kept under
+`tmp/refactor-complete-20261205/`. The source guard extension deliberately changes
+submission/generation identity; old incomplete work needs its original runtime.
+The same-path old/new/restored fingerprint probe passes. Saved scientific hashes
+and production DBs/jobs/results are never rewritten to accept a refactor.
+
+## 2026-12-05 incremental follow-up
+
+Prime orchestration bodies now live in `stages/prime_gbsa_flow.py` behind the
+unchanged core APIs. Glide supervisor evidence inspection is owned by
+`glide_recovery.supervisor_completion_reason`. Explicit compatibility bindings,
+SQL/transaction semantics, recovery/publication order and native helper content
+are preserved. This is the first applied unit of the newly reviewed plan;
+fingerprint-sensitive database/config restructuring remains a separate step.
+See the current DEVELOPMENT_HANDOFF entry for audit and review details.
+
+Verification for this delivery:
+
+- Full pre-change working-tree baseline: **3,297 passed / 8 skipped**.
+- Final complete working tree: **3,309 passed / 8 skipped**, including 12 added
+  cases. Existing 352 warnings remain; no original expectation was weakened.
+- Pre-change core overlay with Prime/follow-up contracts: **39 passed**.
+- Prime-focused tests: **266 passed**; intermediate driver/recovery group:
+  **139 passed**; after the suite-lookup correction, output-path/gate/driver/
+  stage/Amber group: **159 passed**.
+- Prime normalized AST, legacy SQL text, 85 existing core signatures and all
+  untouched core functions match the pre-change snapshot. All 122 untouched
+  existing source files remain byte-identical, including fingerprint targets.
+- Five CLI help entry points are byte-identical before/after. Compileall,
+  package/CLI/new-flow imports and whitespace checks pass. A fresh wheel includes
+  the exact final source and imports successfully without installing it into the
+  shared environment. `agy-left` reported no actionable findings after review.
+
+The first final-suite attempt caught early `args.schrodinger` evaluation in the
+Glide gate. The implementation now resolves it only at native query time;
+existing output-path expectations were retained and suite-less local-evidence
+tests were strengthened. The final full-suite result above includes the fix.
+Logs, source/CLI audits and before/after wheels are in
+`/tmp/graft-refactor-20261205*`. These are verification artifacts, not a production
+native smoke test or scientific energy benchmark. No production DB, native
+submission, saved fingerprint or target-specific configuration was changed.
+
+The verification figures below this follow-up are the historical November
+baseline, not results for the December source tree.
+
 Latest bug-fix verification: **2,904 passed / zero failed / seven skipped**.
 See [verified Glide input recovery](../diagnostics/GLIDE_INPUT_RECOVERY.md).
 

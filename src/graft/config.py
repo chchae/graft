@@ -149,26 +149,15 @@ def _validate_combichem_values(cfg) -> None:
         raise ValueError('site-candidates must map atom UIDs to nonempty fragment SMILES lists')
 
 
-def combichem_3d_settings(filename):
-    """Dedicated local pose-growth project; never initializes a legacy project."""
+_COMBICHEM_PATH_KEYS = (
+    'receptor', 'parents', 'history', 'sidechain-library', 'reference-smiles', 'out-dir',
+)
+
+
+def _combichem_defaults(project_mode: bool) -> dict[str, Any]:
+    """Build default settings for standalone or project-integrated 3D growth."""
     import os
-    import tomllib
-    path = Path(filename).expanduser().resolve()
-    with path.open('rb') as stream:
-        raw = tomllib.load(stream)
-    project_mode = 'combichem-3d' in raw or any(key in raw for key in ('dock-grid','reference-pose','amber-receptor','prime-gbsa-receptor'))
-    inherited = {}
-    if project_mode:
-        section = raw.get('combichem-3d',{})
-        if not isinstance(section,dict):
-            raise ValueError('combichem-3d must be a TOML table')
-        base_output = (path.parent/Path(raw.get('out-dir','output')).expanduser()).resolve()
-        project = str(raw.get('project',path.stem))
-        if not project or Path(project).name!=project:
-            raise ValueError('Invalid project name')
-        inherited = dict(raw)
-        raw = _merge_combichem_project_keys(raw, section, base_output)
-    defaults = {
+    return {
         'max-iteration': 1, 'sidechains-per-site': 10, 'conformers': 8,
         'sidechain-min-heavy-atoms': 5, 'sidechain-max-heavy-atoms': 10,
         'sidechain-selection': 'random', 'sidechain-include-h': False,
@@ -183,7 +172,7 @@ def combichem_3d_settings(filename):
         'processes': min(16, os.cpu_count() or 1), 'seed': 20261025,
         'batch-size': 16, 'result-buffer-size': 16, 'result-buffer-seconds': 2., 'grace-seconds': 5., 'embed-timeout': 5,
         'prune-intermediates': False, 'filters': {}, 'site-candidates': {}, 'reference-mcs': None,
-        'schrodinger': os.environ.get('SCHRODINGER','/home1/schrodinger/default'),
+        'schrodinger': os.environ.get('SCHRODINGER', '/home1/schrodinger/default'),
         'schrodinger-license-servers': None,
         'infer-history': project_mode, 'inferred-parent-iteration': 1,
         'log-level': 'INFO', 'log-interval': 10.,
@@ -198,101 +187,148 @@ def combichem_3d_settings(filename):
         'slurm-time-limit': None, 'slurm-memory-mb': 0, 'slurm-poll-seconds': 5.,
         'slurm-nodes': 2, 'slurm-cpus-per-node': 192,
     }
+
+
+def _merge_combichem_settings(
+    raw: dict[str, Any], path: Path,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], bool, dict[str, Any], Path | None, str | None]:
+    """Detect project mode, merge defaults/aliases, and reject unknown keys."""
+    project_mode = 'combichem-3d' in raw or any(
+        key in raw for key in ('dock-grid', 'reference-pose', 'amber-receptor', 'prime-gbsa-receptor')
+    )
+    inherited: dict[str, Any] = {}
+    section: dict[str, Any] = {}
+    base_output: Path | None = None
+    project: str | None = None
+    if project_mode:
+        section = raw.get('combichem-3d', {})
+        if not isinstance(section, dict):
+            raise ValueError('combichem-3d must be a TOML table')
+        base_output = (path.parent / Path(raw.get('out-dir', 'output')).expanduser()).resolve()
+        project = str(raw.get('project', path.stem))
+        if not project or Path(project).name != project:
+            raise ValueError('Invalid project name')
+        inherited = dict(raw)
+        raw = _merge_combichem_project_keys(raw, section, base_output)
+    defaults = _combichem_defaults(project_mode)
     if project_mode:
         for key in defaults:
             if key in inherited and key not in raw:
-                raw[key]=inherited[key]
-    paths = ('receptor', 'parents', 'history', 'sidechain-library', 'reference-smiles', 'out-dir')
-    unknown = set(raw) - set(defaults) - set(paths)
+                raw[key] = inherited[key]
+    unknown = set(raw) - set(defaults) - set(_COMBICHEM_PATH_KEYS)
     if unknown:
         raise ValueError('Unknown combichem-3d settings: ' + ', '.join(sorted(unknown)))
     cfg = defaults | raw
     cfg['schrodinger-license-servers'] = validate_license_servers(cfg['schrodinger-license-servers'])
+    return cfg, raw, section, project_mode, inherited, base_output, project
+
+
+def _parse_initial_attachment_max_cycles(limits: Any) -> dict[str, int]:
+    """Normalize table or comma-separated per-label attachment cycle limits."""
+    if isinstance(limits, str):
+        parsed = {}
+        for entry in limits.split(','):
+            pair = entry.strip().split(':')
+            if len(pair) != 2 or not all(p.strip().isdigit() for p in pair):
+                raise ValueError('initial-attachment-max-cycles must be a table or label:count list')
+            label, value = (p.strip() for p in pair)
+            if str(int(label)) in parsed:
+                raise ValueError('Duplicate initial attachment cycle limit')
+            parsed[str(int(label))] = int(value)
+        limits = parsed
+    if not isinstance(limits, dict):
+        raise ValueError('initial-attachment-max-cycles must map initial labels to positive integers')
+    normalized: dict[str, int] = {}
+    for label, value in limits.items():
+        if (not isinstance(label, str) or not label.isdigit() or isinstance(value, bool)
+                or not isinstance(value, int) or value < 1 or str(int(label)) in normalized):
+            raise ValueError('initial-attachment-max-cycles needs distinct nonnegative labels and positive integer limits')
+        normalized[str(int(label))] = value
+    return normalized
+
+
+def _configure_combichem_generation(
+    cfg: dict[str, Any], raw: dict[str, Any], section: dict[str, Any], project_mode: bool, path: Path,
+) -> None:
+    """Apply CReM/fragments protocol defaults and validate growth constraints."""
     if cfg['generation-backend'] not in ('fragments', 'crem'):
         raise ValueError('generation-backend must be fragments or crem')
-    if cfg['generation-backend']=='crem':
-        if 'growth-mode' in raw and raw['growth-mode']!='fixed-frame':
+    if cfg['generation-backend'] == 'crem':
+        if 'growth-mode' in raw and raw['growth-mode'] != 'fixed-frame':
             raise ValueError('CReM requires growth-mode="fixed-frame"')
-        cfg['growth-mode']='fixed-frame'
-        for key,value in {'elite-count':100,'elite-rank-by':'qed','stop-mode':'cycles',
-                          'conformers':2,'torsion-trials':2,'optimization-iterations':100,
-                          'sidechain-min-heavy-atoms':5,'sidechain-max-heavy-atoms':10,
-                          'batch-size':64,'result-buffer-size':64,'result-buffer-seconds':5.}.items():
+        cfg['growth-mode'] = 'fixed-frame'
+        explicit = section if project_mode else raw
+        for key, value in {'elite-count': 100, 'elite-rank-by': 'qed', 'stop-mode': 'cycles',
+                           'conformers': 2, 'torsion-trials': 2, 'optimization-iterations': 100,
+                           'sidechain-min-heavy-atoms': 5, 'sidechain-max-heavy-atoms': 10,
+                           'batch-size': 64, 'result-buffer-size': 64, 'result-buffer-seconds': 5.}.items():
             # Legacy pipeline limits do not define this new scientific protocol.
-            explicit = section if project_mode else raw
             if key not in explicit:
-                cfg[key]=value
-        value=cfg['crem-db']
-        if not isinstance(value,str) or not value.strip() or '://' in value:
+                cfg[key] = value
+        value = cfg['crem-db']
+        if not isinstance(value, str) or not value.strip() or '://' in value:
             raise ValueError('CReM requires crem-db pointing to a fragment SQLite database')
-        cfg['crem-db']=str((path.parent/Path(value).expanduser()).resolve())
+        cfg['crem-db'] = str((path.parent / Path(value).expanduser()).resolve())
         # Reuse existing input validation and hashing, without requiring a .smi library.
-        cfg['sidechain-library']=cfg['crem-db']
+        cfg['sidechain-library'] = cfg['crem-db']
         if cfg['initial-attachment-max-cycles']:
             raise ValueError('CReM uses [*:N] budgets; omit initial-attachment-max-cycles')
-        if cfg['core-constraint']!='fixed':
+        if cfg['core-constraint'] != 'fixed':
             raise ValueError('CReM fixed-frame requires core-constraint="fixed"')
         if cfg['site-candidates'] or cfg['sidechain-include-h']:
             raise ValueError('CReM uses database candidates and one non-H addition per step')
-        if cfg.get('worker-hosts') and cfg.get('execution-backend')!='slurm':
+        if cfg.get('worker-hosts') and cfg.get('execution-backend') != 'slurm':
             raise ValueError('CReM worker-hosts requires execution-backend="slurm"')
-    elif cfg['growth-mode']=='fixed-frame':
+    elif cfg['growth-mode'] == 'fixed-frame':
         raise ValueError('fixed-frame requires generation-backend="crem"')
-    limits=cfg['initial-attachment-max-cycles']
-    if isinstance(limits,str):
-        parsed={}
-        for entry in limits.split(','):
-            pair=entry.strip().split(':')
-            if len(pair)!=2 or not all(p.strip().isdigit() for p in pair):
-                raise ValueError('initial-attachment-max-cycles must be a table or label:count list')
-            label,value=(p.strip() for p in pair)
-            if str(int(label)) in parsed:
-                raise ValueError('Duplicate initial attachment cycle limit')
-            parsed[str(int(label))]=int(value)
-        limits=parsed
-    if not isinstance(limits,dict):
-        raise ValueError('initial-attachment-max-cycles must map initial labels to positive integers')
-    normalized={}
-    for label,value in limits.items():
-        if (not isinstance(label,str) or not label.isdigit() or isinstance(value,bool)
-                or not isinstance(value,int) or value<1 or str(int(label)) in normalized):
-            raise ValueError('initial-attachment-max-cycles needs distinct nonnegative labels and positive integer limits')
-        normalized[str(int(label))]=value
-    cfg['initial-attachment-max-cycles']=normalized
-    if normalized and cfg['growth-mode']!='frame-cycles':
+    normalized = _parse_initial_attachment_max_cycles(cfg['initial-attachment-max-cycles'])
+    cfg['initial-attachment-max-cycles'] = normalized
+    if normalized and cfg['growth-mode'] != 'frame-cycles':
         raise ValueError('initial-attachment-max-cycles requires growth-mode="frame-cycles"')
-    if cfg['growth-mode']=='frame-cycles' and 'stop-mode' not in raw:
-        cfg['stop-mode']='cycles'
-    if 'history' not in cfg and (cfg['infer-history'] or cfg['growth-mode'] in ('frame-cycles','fixed-frame')):
-        output=(path.parent/Path(cfg['out-dir']).expanduser()).resolve()
-        cfg['history']=str(output/'input-cache/inferred-history.json')
-        cfg['history-source']='inferred'
-    source_db = None
-    reference_poses = None
+    if cfg['growth-mode'] == 'frame-cycles' and 'stop-mode' not in raw:
+        cfg['stop-mode'] = 'cycles'
+
+
+def _resolve_combichem_input_paths(
+    cfg: dict[str, Any], project_mode: bool, inherited: dict[str, Any],
+    path: Path, base_output: Path | None, project: str | None,
+) -> tuple[Path | None, Path | None]:
+    """Infer history/reference-smiles defaults and resolve required local paths."""
+    if 'history' not in cfg and (cfg['infer-history'] or cfg['growth-mode'] in ('frame-cycles', 'fixed-frame')):
+        output = (path.parent / Path(cfg['out-dir']).expanduser()).resolve()
+        cfg['history'] = str(output / 'input-cache/inferred-history.json')
+        cfg['history-source'] = 'inferred'
+    source_db: Path | None = None
+    reference_poses: Path | None = None
     if project_mode and 'reference-smiles' not in cfg:
-        source_db = base_output/f'{project}.sqlite'
-        legacy = path.parent/f'{project}.sqlite'
+        assert base_output is not None and project is not None
+        source_db = base_output / f'{project}.sqlite'
+        legacy = path.parent / f'{project}.sqlite'
         if not source_db.is_file() and legacy.is_file():
-            source_db=legacy
+            source_db = legacy
         if not source_db.is_file():
-            source_db=None
-            value=inherited.get('reference-pose')
-            if isinstance(value,str):
-                reference_poses=(path.parent/Path(value).expanduser()).resolve()
+            source_db = None
+            value = inherited.get('reference-pose')
+            if isinstance(value, str):
+                reference_poses = (path.parent / Path(value).expanduser()).resolve()
         # Generated only in the dedicated output, after read-only source access.
-        output=(path.parent/Path(cfg['out-dir']).expanduser()).resolve()
-        cfg['reference-smiles']=str(output/'input-cache/references.smi')
-    for key in paths:
+        output = (path.parent / Path(cfg['out-dir']).expanduser()).resolve()
+        cfg['reference-smiles'] = str(output / 'input-cache/references.smi')
+    for key in _COMBICHEM_PATH_KEYS:
         value = cfg.get(key)
         if not isinstance(value, str) or not value.strip() or '://' in value:
-            extra = '; add [combichem-3d].history with explicit UID/core/fragment provenance' if key=='history' else ''
+            extra = '; add [combichem-3d].history with explicit UID/core/fragment provenance' if key == 'history' else ''
             raise ValueError(f'{key} must be a nonempty local path{extra}')
         cfg[key] = str((path.parent / Path(value).expanduser()).resolve())
-    _validate_combichem_values(cfg)
+    return source_db, reference_poses
+
+
+def _configure_combichem_execution(cfg: dict[str, Any], raw: dict[str, Any], path: Path) -> None:
+    """Validate SSH/Slurm worker topology and prune backend-inactive keys."""
+    import os
     host = cfg['execution-host']
     script = cfg['remote-env-script']
-    if host is not None or cfg['execution-backend']=='slurm':
-        import re
+    if host is not None or cfg['execution-backend'] == 'slurm':
         if host is not None and (not isinstance(host, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.@-]*', host)):
             raise ValueError('execution-host must be an SSH hostname or alias')
         if not isinstance(script, str) or not script.startswith('/') or '\n' in script:
@@ -303,16 +339,15 @@ def combichem_3d_settings(filename):
     if not isinstance(hosts, dict):
         raise ValueError('worker-hosts must map SSH hostnames to worker counts')
     if hosts:
-        import re
-        if (not host and cfg['execution-backend']!='slurm') or not isinstance(script, str):
+        if (not host and cfg['execution-backend'] != 'slurm') or not isinstance(script, str):
             raise ValueError('worker-hosts requires execution-host and remote-env-script')
         for name, slots in hosts.items():
             if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name)
                     or isinstance(slots, bool) or not isinstance(slots, int) or not 1 <= slots <= 192):
                 raise ValueError('worker-hosts requires hostnames and 1..192 workers per host')
-        if cfg['execution-backend']!='slurm' and (len(hosts) > 2 or sum(hosts.values()) > 384):
+        if cfg['execution-backend'] != 'slurm' and (len(hosts) > 2 or sum(hosts.values()) > 384):
             raise ValueError('worker-hosts supports at most two hosts and 384 workers total')
-        if host not in hosts and cfg['execution-backend']!='slurm':
+        if host not in hosts and cfg['execution-backend'] != 'slurm':
             raise ValueError('execution-host must be present in worker-hosts')
         cfg['processes'] = sum(hosts.values())
     known_hosts = cfg['worker-ssh-known-hosts']
@@ -325,23 +360,23 @@ def combichem_3d_settings(filename):
     if not hosts:
         cfg.pop('worker-hosts')
     backend = cfg['execution-backend']
-    if backend=='slurm':
-        for key in ('slurm-nodes','slurm-cpus-per-node'):
-            value=cfg[key]
-            if isinstance(value,bool) or not isinstance(value,int) or value<1:
+    if backend == 'slurm':
+        for key in ('slurm-nodes', 'slurm-cpus-per-node'):
+            value = cfg[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f'{key} must be a positive integer')
-        if cfg['slurm-cpus-per-node']>192:
+        if cfg['slurm-cpus-per-node'] > 192:
             raise ValueError('slurm-cpus-per-node must be <=192 physical cores')
         if hosts:
-            if len(set(hosts.values()))!=1:
+            if len(set(hosts.values())) != 1:
                 raise ValueError('Slurm needs equally sized worker-hosts')
-            for key,value in (('slurm-nodes',len(hosts)),('slurm-cpus-per-node',next(iter(hosts.values())))):
-                if key in raw and cfg[key]!=value:
+            for key, value in (('slurm-nodes', len(hosts)), ('slurm-cpus-per-node', next(iter(hosts.values())))):
+                if key in raw and cfg[key] != value:
                     raise ValueError(f'{key} conflicts with worker-hosts')
-                cfg[key]=value
-        cfg['processes']=cfg['slurm-nodes']*cfg['slurm-cpus-per-node']
+                cfg[key] = value
+        cfg['processes'] = cfg['slurm-nodes'] * cfg['slurm-cpus-per-node']
     coordinators = cfg['coordinator-processes']
-    if coordinators is not None and (isinstance(coordinators,bool) or not isinstance(coordinators,int)
+    if coordinators is not None and (isinstance(coordinators, bool) or not isinstance(coordinators, int)
                                      or not 1 <= coordinators <= cfg['processes']):
         raise ValueError('coordinator-processes must be between 1 and the calculation slot count')
     if backend == 'slurm':
@@ -350,33 +385,40 @@ def combichem_3d_settings(filename):
         raise ValueError('coordinator-processes requires execution-backend="slurm"')
     else:
         cfg.pop('coordinator-processes')
-    slurm_keys = ('slurm-host','slurm-partition','slurm-time-limit','slurm-memory-mb','slurm-poll-seconds','slurm-nodes','slurm-cpus-per-node')
-    if backend not in ('ssh','slurm'):
+    slurm_keys = ('slurm-host', 'slurm-partition', 'slurm-time-limit', 'slurm-memory-mb',
+                  'slurm-poll-seconds', 'slurm-nodes', 'slurm-cpus-per-node')
+    if backend not in ('ssh', 'slurm'):
         raise ValueError('execution-backend must be ssh or slurm')
-    if backend=='slurm':
-        import re
+    if backend == 'slurm':
         if host is not None:
             raise ValueError('Slurm keeps coordination on the current host; omit execution-host')
-        for key in ('slurm-host','slurm-partition'):
-            if not isinstance(cfg[key],str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.@-]*',cfg[key]):
+        for key in ('slurm-host', 'slurm-partition'):
+            if not isinstance(cfg[key], str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.@-]*', cfg[key]):
                 raise ValueError(f'{key} must be a hostname/partition name')
         if cfg['slurm-time-limit'] is None:
-            cfg['slurm-time-limit'] = math.ceil(cfg['max-seconds'])+3600
-        for key in ('slurm-time-limit','slurm-memory-mb'):
-            if isinstance(cfg[key],bool) or not isinstance(cfg[key],int) or cfg[key]<(1 if key=='slurm-time-limit' else 0):
+            cfg['slurm-time-limit'] = math.ceil(cfg['max-seconds']) + 3600
+        for key in ('slurm-time-limit', 'slurm-memory-mb'):
+            if isinstance(cfg[key], bool) or not isinstance(cfg[key], int) or cfg[key] < (1 if key == 'slurm-time-limit' else 0):
                 raise ValueError(f'{key} must be a valid integer in seconds/MiB')
         interval = cfg['slurm-poll-seconds']
-        if isinstance(interval,bool) or not isinstance(interval,(int,float)) or not math.isfinite(interval) or not 0<interval<=60:
+        if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not math.isfinite(interval) or not 0 < interval <= 60:
             raise ValueError('slurm-poll-seconds must be positive and <=60')
     else:
         if any(key in raw for key in slurm_keys):
             raise ValueError('Slurm settings require execution-backend="slurm"')
-        for key in (*slurm_keys,'execution-backend'):
+        for key in (*slurm_keys, 'execution-backend'):
             cfg.pop(key)
+
+
+def _finalize_combichem_project_paths(
+    cfg: dict[str, Any], raw: dict[str, Any], project_mode: bool,
+    path: Path, source_db: Path | None, reference_poses: Path | None,
+) -> None:
+    """Resolve installation path and record read-only project reference sources."""
     cfg['config-path'] = str(path)
-    if not isinstance(cfg['schrodinger'],str) or not cfg['schrodinger'].strip():
+    if not isinstance(cfg['schrodinger'], str) or not cfg['schrodinger'].strip():
         raise ValueError('schrodinger must be a local installation path')
-    cfg['schrodinger']=str((path.parent/Path(cfg['schrodinger']).expanduser()).resolve())
+    cfg['schrodinger'] = str((path.parent / Path(cfg['schrodinger']).expanduser()).resolve())
     if project_mode:
         cfg['project-input-toml'] = str(path)
         if source_db:
@@ -385,6 +427,22 @@ def combichem_3d_settings(filename):
             cfg['reference-source-poses'] = str(reference_poses)
         elif 'reference-smiles' not in raw:
             raise ValueError('No reference SMILES source: supply reference-smiles or an existing project DB/reference-pose SDF')
+
+
+def combichem_3d_settings(filename):
+    """Dedicated local pose-growth project; never initializes a legacy project."""
+    import tomllib
+    path = Path(filename).expanduser().resolve()
+    with path.open('rb') as stream:
+        raw = tomllib.load(stream)
+    cfg, raw, section, project_mode, inherited, base_output, project = _merge_combichem_settings(raw, path)
+    _configure_combichem_generation(cfg, raw, section, project_mode, path)
+    source_db, reference_poses = _resolve_combichem_input_paths(
+        cfg, project_mode, inherited, path, base_output, project,
+    )
+    _validate_combichem_values(cfg)
+    _configure_combichem_execution(cfg, raw, path)
+    _finalize_combichem_project_paths(cfg, raw, project_mode, path, source_db, reference_poses)
     return cfg
 
 

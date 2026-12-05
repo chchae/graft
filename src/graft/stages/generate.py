@@ -26,6 +26,7 @@ def prepare_workspace(args, iteration):
 
 
 def choose_iteration(args, requested):
+    from graft import database as _database_queries
     if requested is not None:
         if requested < 1 or requested > args.max_iteration:
             raise ValueError(
@@ -33,15 +34,10 @@ def choose_iteration(args, requested):
             )
         return requested
     with c.open_sqlite(args.db_path) as conn:
-        max_iter = conn.execute(
-            "SELECT COALESCE(MAX(iteration),0) FROM compound"
-        ).fetchone()[0]
+        max_iter = _database_queries._legacy_latest_iteration(conn).fetchone()[0]
         if max_iter == 0:
             return 1 if args.max_iteration >= 1 else None
-        current_count = conn.execute(
-            "SELECT COUNT(*) FROM compound WHERE iteration=?",
-            (max_iter,),
-        ).fetchone()[0]
+        current_count = _database_queries._legacy_iteration_population_count(conn, (max_iter,)).fetchone()[0]
 
     if current_count < args.target_count:
         return max_iter
@@ -174,6 +170,7 @@ def _run_combichem(args, iteration, directory):
 
 @timed_stage("Generate stage")
 def _run_stage(args, requested_iteration):
+    from graft import database as _database_queries
     if getattr(args, 'generation_method', None) == 'crem':
         from graft.stages.crem_generate import run_stage
         return run_stage(args, requested_iteration)
@@ -185,9 +182,7 @@ def _run_stage(args, requested_iteration):
     if not database.iteration_was_deleted(args.db_path, iteration):
         database.validate_generation_population(args.db_path, iteration, args.target_count)
     with c.open_sqlite(args.db_path) as conn:
-        n = conn.execute(
-            "SELECT COUNT(*) FROM compound WHERE iteration=?", (iteration,)
-        ).fetchone()[0]
+        n = _database_queries._legacy_iteration_population_count(conn, (iteration,)).fetchone()[0]
     remaining = max(0, args.target_count - n)
     if remaining == 0:
         log_iteration_mcs(args, iteration)

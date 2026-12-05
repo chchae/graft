@@ -221,6 +221,7 @@ def merge_current_best(args, glide_root, merger):
 
 
 def process_completed_job(iteration, args, job, extractor, merger, glide_root):
+    from graft import database as _database_queries
     from graft.stages.glide_license_retry import inspect_group
     inspect_group(args, iteration, job['group_dir'])
     if has_timeouts(load_record(job['group_dir'])):
@@ -237,10 +238,7 @@ def process_completed_job(iteration, args, job, extractor, merger, glide_root):
     published = time.monotonic()
     updated = c.update_scores(score_file, args.db_path)
     with c.open_sqlite(args.db_path) as conn:
-        scored = {r[0] for r in conn.execute(
-            "SELECT id FROM compound WHERE iteration=? AND docking_score IS NOT NULL",
-            (iteration,),
-        )}
+        scored = {r[0] for r in _database_queries._legacy_docked_ids(conn, (iteration,))}
     ids = [x[0] for x in job["compounds"]]
     failed = [cid for cid in ids if cid not in scored]
     if failed:

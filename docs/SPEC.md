@@ -1,5 +1,54 @@
 # Graft specification
 
+## Glide docking minimization iteration cap (2026-12-05)
+
+**Confirmed user request:** include `MAX_ITERATIONS 50` in newly generated Glide
+inputs. The shared constrained SP input writer emits it for both explicit SMARTS
+and MCSSMARTS paths. The installed Schrödinger 2026-1 `glide -k` lists this integer
+keyword as the maximum iterations during docking minimization (native default
+100); the user revised the requested explicit cap from 25 to 50. Keep pose count, strict core constraints,
+RMSD tolerance, CPU/memory allocation and the separate 1,800-second job timeout
+unchanged. Existing saved inputs, queued/running jobs and retry recovery retain
+their original input identity; do not rewrite their files or checksums.
+
+## Complete reviewed ownership refactoring (2026-12-05)
+
+**Confirmed user request:** continue the remaining reviewed refactoring through
+implementation and verification. `database.py` remains the workflow SQL entry
+point; internal `_persistence` modules own implementation by domain. Existing
+signatures, decorators, caller-owned transactions and legacy dynamic hooks are
+preserved through explicit call-scoped API bindings. Legacy workflow SQL callers
+delegate their existing cursor operations to the DB layer without new commits.
+
+LibInvent decomposition/refinement has workflow-independent implementation paths
+with compatibility wrappers for old core/decoration hooks. Combichem settings
+are assembled through small validation/path/backend helpers, preserving mutable
+dict/namespace behavior, validation order, defaults and local/remote path rules.
+These changes do not alter scientific algorithms or scheduling policies.
+
+Slurm's source fence includes the extracted `_persistence` implementation files
+as well as the database facade. Source hashes change for this release; saved
+hashes and uncertain/live work must never be rewritten or reset to deploy it.
+Preserve the complete pre-refactoring runtime for original-version recovery.
+
+## Earlier incremental Prime/Glide delivery (2026-12-05)
+
+The scope below records the earlier delivery; the completed ownership refactoring
+above supersedes its pending DB/config boundary.
+
+**Confirmed user request:** proceed with the reviewed incremental refactoring.
+The first applied boundaries move Prime preparation/recovery/run/publication
+orchestration to `stages/prime_gbsa_flow.py` behind unchanged `_core` signatures,
+and move the supervisor's Glide evidence inspection to `glide_recovery`.
+Preserve legacy hook lookup/capture timing, SQL text/transactions, native
+commands, local-evidence short circuits and exception reporting. This is an
+implementation ownership change, not a new scientific or scheduling policy.
+
+The three Prime SQL reads and compatibility hooks remain in `_core` pending a
+separate database deployment boundary. No database/config/native helper source
+or saved fingerprint is changed by this delivery. Broader DB/config separation,
+legacy hook retirement and CReM performance-policy changes are not applied here.
+
 ## Supply CReM selections without draining active Slurm batches (2026-12-04)
 
 **Observed bug / implementation correction:** iter02 job 517724 allocated two
@@ -141,6 +190,36 @@ eight skipped. Editable install, compileall, package/CLI imports and whitespace
 checks passed. Existing multiprocessing/fork warnings remain. No production DB,
 allocation, submitted job or frozen generation fingerprint was changed manually.
 
+## Collect MD runs with recovered native child attempts (2026-12-03)
+
+**Observed runtime evidence:** iteration 1 committed MD-GBSA scores but the next
+worker stopped at remote cleanup. A read-only JobServer tree query for CMPID_104
+showed parent `ec2fc38b-eeaf-11f1-b9b1-3cecef0ebb4e` DONE after node requeue,
+an older md_7 child CANCELED / KILLED_BY_PARENT, and a replacement md_7 DONE.
+Scientific collection already accepts a DONE parent with all children terminal;
+cleanup incorrectly required every historical child attempt to be DONE.
+
+**Implementation correction:** compound and final-run cleanup query the complete
+native tree with `jsc info --json --tree`. Require the saved parent DONE and every
+returned child terminal (DONE, FAILED, STOPPED or CANCELED), matching existing
+scientific collection. This supersedes the historical all-children-DONE cleanup
+wording for successful, verified, committed ensembles; it does not make failed
+parents or failed compounds eligible. Missing parents, live/unknown children,
+query errors, mismatched journals, uncollected evidence, locks and checksum errors
+still prevent deletion. Recheck at archive and delete, preserve durable receipts
+and recovery, and never reset jobs, scores, frozen helpers or selections.
+
+Regression coverage includes recovered terminal attempts, failed/missing parents,
+live/unknown children and a child becoming active between run archive and delete.
+**Verification:** 258 affected cleanup/MD tests passed; compileall, package/CLI
+imports and scoped whitespace checks passed. The corrected predicate also passed
+a real read-only query of CMPID_104's native tree. No manual production DB edits,
+job submissions, cancellations or cleanup requests were performed. At inspection,
+37 ensembles were committed, 12 remote cleanup acknowledgments remained pending,
+and no matching local driver/MD worker process was found. Recovery therefore
+requires the project controller to run again. These status/transport checks do
+not validate scientific calculations.
+
 ## Import supplied reference energies independently of calculation settings (2026-11-30)
 
 **Confirmed user requirement:** when reference poses contain Amber, Prime or
@@ -182,6 +261,22 @@ validation and the false package default. An isolated fresh DB restored all
 work; 46 reference-cache/Prime tests passed. Existing live reference rows/jobs
 were not changed: an already claimed DB cannot be backfilled by this correction.
 This verifies storage/reuse, not scientific accuracy. No requirement changes.
+
+## Short Glide batch input name (2026-11-29)
+
+**Confirmed user request:** shorten `glide_license_retry.in`. Its historical
+name described license-failure recovery, but the shared queue now also uses the
+same preparer for ordinary first attempts. The filename alone does not indicate
+an actual license failure. New preparations use `glide.in`, with native outputs
+following that basename. Existing submissions retain their saved commands,
+JobIds, old input/output filenames and exact recovery behavior; do not rename
+live files, queue tables or run directories. Scientific input content and
+scheduling are unchanged.
+
+**Verification:** 105 affected Glide tests passed, including both old/new
+basename recovery, successful collection and license-failure requeueing.
+Compileall, package/CLI imports and scoped diff checks passed. No live files
+or native jobs were renamed or restarted.
 
 ## Configurable Schrödinger license servers (2026-11-29)
 
@@ -3636,8 +3731,13 @@ compound count remains unchanged.
 
 During supervision at normal log verbosity, show the initial Amber status and
 print another pending line only when the remaining count or waiting reason
-changes. Elapsed time alone does not trigger output. Keep the latest persisted
-elapsed time on displayed updates. Worker recovery banners are verbose-only for
+changes. Elapsed time alone does not trigger output. **Confirmed user update
+(2026-12-05):** routine running-count lines use
+`[driver  ] iteration N: amber-gbsa: K compounds running; YYYY-MM-DD HH:MM:SS KST.`
+without `pending`, `still`, `elapsed=` or `current_time=`. Result commits use
+`Amber <run_id>: DB updated=K;` without the redundant commit sentence. Persisted
+timers, completion summaries, waiting/error diagnostics and polling remain intact.
+Worker recovery banners are verbose-only for
 saved supervised runs; the redundant remote-work-pending sentence is omitted
 under supervision, while standalone worker diagnostics remain available. Keep
 work-start signals, every scientific/status/collection poll, result persistence,

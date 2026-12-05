@@ -245,7 +245,7 @@ def test_constrained_glide_settings_match_reference_method(tmp_path):
         tmp_path, Path("grid.zip"), Path("ligands.maegz"), Path("reference.maegz"),
         "c1ccccc1", "1,2,3,4,5,6",
     ).read_text()
-    for setting in ("PRECISION SP", "POSES_PER_LIG 1", "POSE_OUTTYPE ligandlib",
+    for setting in ("PRECISION SP", "MAX_ITERATIONS 50", "POSES_PER_LIG 1", "POSE_OUTTYPE ligandlib",
                     "USE_REF_LIGAND True", "CORE_DEFINITION smarts",
                     'CORE_SMARTS "c1ccccc1"', "CORE_ATOMS 1,2,3,4,5,6",
                     "CORE_RESTRAIN True", "CORECONS_FALLBACK False", "CORE_POS_MAX_RMSD 1.0"):
@@ -259,6 +259,7 @@ def test_mcssmarts_glide_core_uses_one_angstrom_tolerance(tmp_path):
         tmp_path, 'grid.zip', 'ligands.maegz', 'reference.maegz',
     ).read_text()
     assert 'CORE_DEFINITION mcssmarts' in text
+    assert 'MAX_ITERATIONS 50' in text
     assert 'CORE_POS_MAX_RMSD 1.0' in text
     assert 'CORE_RESTRAIN True' in text
     assert 'CORECONS_FALLBACK False' in text

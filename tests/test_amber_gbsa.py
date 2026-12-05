@@ -591,7 +591,7 @@ def test_amber_commits_partial_results_while_other_tasks_are_running(project, mo
     with database.connect(project.db_path) as conn:
         assert conn.execute('SELECT amber_gbsa_score,state FROM compound WHERE id=1').fetchone() == (-50.,'docked')
         assert conn.execute('SELECT count(*) FROM compound WHERE state=?',(State.AMBER_RUNNING,)).fetchone() == (3,)
-    assert 'DB updated=1' in capsys.readouterr().out
+    assert f"Amber {record['run_id']}: DB updated=1;\n" in capsys.readouterr().out
     assert not amber_gbsa.poll(project,1,directory,record)
     assert 'DB updated=' not in capsys.readouterr().out
     assert (directory/'amber_job.json').exists()

@@ -150,6 +150,7 @@ def import_reference_poses_to_sqlite(
     sa_score_cpus=1,
 ):
     """Create the SQLite DB and load iteration=0 from the reference MAEGZ."""
+    from graft import database as _database_queries
 
     structconvert = schrodinger / "utilities" / "structconvert"
     if not structconvert.exists():
@@ -252,7 +253,7 @@ def import_reference_poses_to_sqlite(
 
     conn = open_sqlite(db_path)
     try:
-        conn.execute("PRAGMA foreign_keys = ON")
+        _database_queries._legacy_enable_foreign_keys(conn)
         create_sqlite_schema(conn)
         ensure_schema_columns(conn)
         from graft.database import insert_reference_compounds
@@ -294,6 +295,7 @@ def initialize_project_database(
     schrodinger,
     sa_score_cpus=1,
 ):
+    from graft import database as _database_queries
     db_path = Path(db_path).resolve()
 
     # --------------------------------------------------------
@@ -304,25 +306,14 @@ def initialize_project_database(
     if db_path.exists():
         conn = open_sqlite(db_path)
         try:
-            conn.execute("PRAGMA foreign_keys = ON")
+            _database_queries._legacy_enable_foreign_keys(conn)
 
-            table_exists = conn.execute(
-                """
-                SELECT 1
-                FROM sqlite_master
-                WHERE type = 'table'
-                  AND name = 'compound'
-                """
-            ).fetchone() is not None
+            table_exists = _database_queries._legacy_has_compound_table(conn).fetchone() is not None
 
             if table_exists:
-                row = conn.execute(
-                    "SELECT COUNT(*) FROM compound WHERE iteration = 0"
-                ).fetchone()
+                row = _database_queries._legacy_reference_count(conn).fetchone()
                 reference_count = row[0] if row is not None else 0
-                total_count = conn.execute(
-                    "SELECT COUNT(*) FROM compound"
-                ).fetchone()[0]
+                total_count = _database_queries._legacy_compound_count(conn).fetchone()[0]
             else:
                 reference_count = 0
                 total_count = 0
@@ -443,23 +434,12 @@ def determine_start_iteration(db_path: str | Path) -> int:
 
 
 def get_reference_compounds(db_path):
+    from graft import database as _database_queries
     references = []
 
     with db_connect(db_path) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    id,
-                    name,
-                    smiles,
-                    docking_score,
-                    dG_exp
-                FROM compound
-                WHERE iteration = 0
-                ORDER BY id
-                """
-            )
+            _database_queries._legacy_reference_pose_rows(cur)
             rows = cur.fetchall()
 
     for compound_id, name, smiles, docking_score, dg_exp in rows:
@@ -562,6 +542,7 @@ def assign_reference_compounds(iteration, args):
         similar_to -> selected iteration=0 reference id
         similarity -> Tanimoto similarity to that reference
     """
+    from graft import database as _database_queries
 
     from graft.database import validate_crem_parent_assignments
     if validate_crem_parent_assignments(args.db_path, iteration):
@@ -632,16 +613,7 @@ def assign_reference_compounds(iteration, args):
 
     with db_connect(args.db_path) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, smiles
-                FROM compound
-                WHERE iteration = %s
-                  AND docking_score IS NULL
-                ORDER BY id
-                """,
-                (iteration,),
-            )
+            _database_queries._legacy_unscored_assignment_rows(cur, (iteration,))
 
             compounds = cur.fetchall()
 
@@ -656,17 +628,7 @@ def assign_reference_compounds(iteration, args):
                         f"id={compound_id}"
                     )
 
-                    cur.execute(
-                        """
-                        UPDATE compound
-                        SET
-                            similar_to = NULL,
-                            similarity = NULL,
-                            modified_at = CURRENT_TIMESTAMP
-                        WHERE id = %s
-                        """,
-                        (compound_id,),
-                    )
+                    _database_queries._legacy_clear_reference_assignment(cur, (compound_id,))
 
                     invalid += 1
                     continue
@@ -699,21 +661,11 @@ def assign_reference_compounds(iteration, args):
                     similarities[best_idx]
                 )
 
-                cur.execute(
-                    """
-                    UPDATE compound
-                    SET
-                        similar_to = %s,
-                        similarity = %s,
-                        modified_at = CURRENT_TIMESTAMP
-                    WHERE id = %s
-                    """,
-                    (
+                _database_queries._legacy_store_reference_assignment(cur, (
                         best_ref["id"],
                         similarity,
                         compound_id,
-                    ),
-                )
+                    ))
 
                 assigned += 1
                 similarity_values.append(
@@ -1368,27 +1320,11 @@ def select_global_elites(
     Return rows:
         id, name, smiles, iteration, docking_score, prime_gbsa_score
     """
+    from graft import database as _database_queries
 
     with db_connect(db_path) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    id,
-                    name,
-                    smiles,
-                    iteration,
-                    docking_score,
-                    prime_gbsa_score
-                FROM compound
-                WHERE iteration > 0
-                  AND iteration < %s
-                  AND prime_gbsa_score IS NOT NULL
-                ORDER BY prime_gbsa_score ASC, docking_score ASC, id ASC
-                LIMIT %s
-                """,
-                (target_iteration, best_count),
-            )
+            _database_queries._legacy_global_elite_rows(cur, (target_iteration, best_count))
 
             return cur.fetchall()
 
@@ -1396,95 +1332,24 @@ def select_global_elites(
 
 
 def _plain_libinvent_scaffold(scaffold_smiles):
-    """Convert mapped LibInvent dummies to the vocabulary-supported [*] token."""
-    return re.sub(r"\[\*:\d+\]", "[*]", scaffold_smiles)
+    'Convert mapped LibInvent dummies to the vocabulary-supported [*] token.'
+    import sys
+    from graft.chemistry import libinvent_decomposition
+    return libinvent_decomposition._plain_libinvent_scaffold(scaffold_smiles, _hooks=sys.modules[__name__])
 
 
 def _normalize_libinvent_decorator_dummy(smiles):
-    """Normalize decorator dummy atoms to LibInvent's bare '*' token.
-
-    LibInvent uses different vocabularies for the two TL columns:
-      scaffold   -> '[*]'
-      decoration -> '*'
-    """
-    if smiles is None:
-        return None
-
-    # RDKit may serialize an unmapped dummy atom as either '*' or '[*]'.
-    # The LibInvent decoration vocabulary supports bare '*' only.
-    return smiles.replace("[*]", "*")
+    "Normalize decorator dummy atoms to LibInvent's bare '*' token.\n\nLibInvent uses different vocabularies for the two TL columns:\n  scaffold   -> '[*]'\n  decoration -> '*'"
+    import sys
+    from graft.chemistry import libinvent_decomposition
+    return libinvent_decomposition._normalize_libinvent_decorator_dummy(smiles, _hooks=sys.modules[__name__])
 
 
 def _scaffold_attachment_layout(scaffold_smiles):
-    """
-    Parse the mapped LibInvent scaffold as a SMARTS-like query.
-
-    The mapped dummy atoms [*:0], [*:1], ... are retained in the query and
-    therefore match the first atom of each decorator directly.  This avoids
-    introducing artificial implicit-H/valence constraints by deleting the
-    dummies before matching.
-    """
-    query = Chem.MolFromSmarts(scaffold_smiles)
-    if query is None:
-        raise ValueError(
-            f"Invalid LibInvent scaffold query: {scaffold_smiles}"
-        )
-
-    dummy_info = []
-    for atom in query.GetAtoms():
-        if atom.GetAtomicNum() != 0:
-            continue
-        neighbors = list(atom.GetNeighbors())
-        if len(neighbors) != 1:
-            raise RuntimeError(
-                "Every LibInvent dummy atom must have exactly one scaffold neighbor."
-            )
-        dummy_info.append(
-            (
-                atom.GetIdx(),
-                atom.GetAtomMapNum(),
-                neighbors[0].GetIdx(),
-            )
-        )
-
-    if not dummy_info:
-        raise RuntimeError(
-            "LibInvent scaffold has no attachment dummy atoms."
-        )
-
-    label_order = [
-        int(x)
-        for x in re.findall(r"\[\*:(\d+)\]", scaffold_smiles)
-    ]
-    if len(label_order) != len(dummy_info):
-        label_order = [
-            map_num
-            for _, map_num, _ in sorted(
-                dummy_info,
-                key=lambda item: (item[1], item[0]),
-            )
-        ]
-
-    by_label = {
-        map_num: {
-            "dummy_qidx": dummy_qidx,
-            "core_qidx": core_qidx,
-        }
-        for dummy_qidx, map_num, core_qidx in dummy_info
-    }
-
-    dummy_query_indices = {
-        dummy_qidx
-        for dummy_qidx, _, _ in dummy_info
-    }
-
-    return (
-        query,
-        by_label,
-        label_order,
-        dummy_query_indices,
-        _plain_libinvent_scaffold(scaffold_smiles),
-    )
+    'Parse the mapped LibInvent scaffold as a SMARTS-like query.\n\nThe mapped dummy atoms [*:0], [*:1], ... are retained in the query and\ntherefore match the first atom of each decorator directly.  This avoids\nintroducing artificial implicit-H/valence constraints by deleting the\ndummies before matching.'
+    import sys
+    from graft.chemistry import libinvent_decomposition
+    return libinvent_decomposition._scaffold_attachment_layout(scaffold_smiles, _hooks=sys.modules[__name__])
 
 def _extract_decorator_fragment(
     mol,
@@ -1492,171 +1357,31 @@ def _extract_decorator_fragment(
     root_atom_idx,
     core_atom_idx,
 ):
-    component_atoms = sorted(component_atoms)
-    component_set = set(component_atoms)
-    old_to_new = {}
-    rw = Chem.RWMol()
-
-    for old_idx in component_atoms:
-        atom = Chem.Atom(mol.GetAtomWithIdx(old_idx))
-        atom.SetAtomMapNum(0)
-        old_to_new[old_idx] = rw.AddAtom(atom)
-
-    for bond in mol.GetBonds():
-        a = bond.GetBeginAtomIdx()
-        b = bond.GetEndAtomIdx()
-        if a in component_set and b in component_set:
-            rw.AddBond(
-                old_to_new[a],
-                old_to_new[b],
-                bond.GetBondType(),
-            )
-
-    connecting_bond = mol.GetBondBetweenAtoms(
-        core_atom_idx,
-        root_atom_idx,
-    )
-    if connecting_bond is None:
-        return None
-
-    dummy = Chem.Atom(0)
-    dummy.SetAtomMapNum(0)
-    dummy_idx = rw.AddAtom(dummy)
-    rw.AddBond(
-        dummy_idx,
-        old_to_new[root_atom_idx],
-        connecting_bond.GetBondType(),
-    )
-
-    frag = rw.GetMol()
-    try:
-        Chem.SanitizeMol(frag)
-    except Exception:
-        return None
-
-    decorator_smiles = Chem.MolToSmiles(
-        frag,
-        canonical=True,
-        isomericSmiles=True,
-    )
-
-    return _normalize_libinvent_decorator_dummy(
-        decorator_smiles
-    )
+    'Compatibility API for pure LibInvent decomposition.'
+    import sys
+    from graft.chemistry import libinvent_decomposition
+    return libinvent_decomposition._extract_decorator_fragment(mol, component_atoms, root_atom_idx, core_atom_idx, _hooks=sys.modules[__name__])
 
 
 def decompose_elite_for_libinvent(smiles, scaffold_smiles):
-    """Return (scaffold, pipe-separated decorators) for LibInvent TL."""
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        return None
-    result = _match_elite_to_scaffold(mol, scaffold_smiles)
-    return result[0] if result is not None else None
+    'Return (scaffold, pipe-separated decorators) for LibInvent TL.'
+    import sys
+    from graft.chemistry import libinvent_decomposition
+    return libinvent_decomposition.decompose_elite_for_libinvent(smiles, scaffold_smiles, _hooks=sys.modules[__name__])
 
 
 def _match_elite_to_scaffold(mol, scaffold_smiles):
-    """Return a valid decomposition and its exact attachment-aware atom match."""
-
-    (
-        scaffold_query,
-        attachment_by_label,
-        label_order,
-        dummy_query_indices,
-        tl_scaffold,
-    ) = _scaffold_attachment_layout(scaffold_smiles)
-
-    # Symmetric cores can put a wildcard on a retained branch in the first
-    # embedding. Preserve the first valid match, including label permutations.
-    for match in mol.GetSubstructMatches(scaffold_query, useChirality=False, uniquify=False):
-        decorators = _decompose_elite_match(
-            mol, match, attachment_by_label, label_order, dummy_query_indices,
-        )
-        if decorators is not None:
-            return (tl_scaffold, "|".join(decorators)), match
-    return None
+    'Return a valid decomposition and its exact attachment-aware atom match.'
+    import sys
+    from graft.chemistry import libinvent_decomposition
+    return libinvent_decomposition._match_elite_to_scaffold(mol, scaffold_smiles, _hooks=sys.modules[__name__])
 
 
 def _decompose_elite_match(mol, match, attachment_by_label, label_order, dummy_query_indices):
-    """Validate and extract decorators for one fixed scaffold embedding."""
-
-    core_atoms = {
-        match[qidx]
-        for qidx in range(len(match))
-        if qidx not in dummy_query_indices
-    }
-
-    # Any heavy-atom branch leaving the core must correspond to one of the
-    # scaffold's declared attachment points.
-    allowed_core_mol_atoms = {
-        match[info["core_qidx"]]
-        for info in attachment_by_label.values()
-    }
-
-    for mol_idx in core_atoms:
-        has_external = any(
-            nbr.GetIdx() not in core_atoms
-            and nbr.GetAtomicNum() > 1
-            for nbr in mol.GetAtomWithIdx(mol_idx).GetNeighbors()
-        )
-        if has_external and mol_idx not in allowed_core_mol_atoms:
-            return None
-
-    decorators = []
-    seen_components = []
-
-    for label in label_order:
-        info = attachment_by_label.get(label)
-        if info is None:
-            return None
-
-        core_mol_idx = match[info["core_qidx"]]
-        root = match[info["dummy_qidx"]]
-
-        if root in core_atoms:
-            return None
-
-        # Traverse the complete decorator starting from the atom matched by
-        # the wildcard dummy while never entering the fixed core.
-        component = set()
-        stack = [root]
-        while stack:
-            idx = stack.pop()
-            if idx in component or idx in core_atoms:
-                continue
-            component.add(idx)
-            for nbr in mol.GetAtomWithIdx(idx).GetNeighbors():
-                nidx = nbr.GetIdx()
-                if nidx not in component and nidx not in core_atoms:
-                    stack.append(nidx)
-
-        if any(component & previous for previous in seen_components):
-            return None
-        seen_components.append(component)
-
-        core_contacts = set()
-        for idx in component:
-            for nbr in mol.GetAtomWithIdx(idx).GetNeighbors():
-                if nbr.GetIdx() in core_atoms:
-                    core_contacts.add(nbr.GetIdx())
-
-        if core_contacts != {core_mol_idx}:
-            return None
-
-        decorator = _extract_decorator_fragment(
-            mol,
-            component,
-            root,
-            core_mol_idx,
-        )
-        if decorator is None:
-            return None
-
-        decorators.append(decorator)
-
-    if not decorators:
-        return None
-
-    return decorators
+    'Validate and extract decorators for one fixed scaffold embedding.'
+    import sys
+    from graft.chemistry import libinvent_decomposition
+    return libinvent_decomposition._decompose_elite_match(mol, match, attachment_by_label, label_order, dummy_query_indices, _hooks=sys.modules[__name__])
 
 
 def _write_libinvent_training_pairs(path: Path, pairs) -> None:
@@ -2018,23 +1743,12 @@ def select_training_compounds(
     top_fraction,
     db_path,
 ):
+    from graft import database as _database_queries
     selected = []
 
     with db_connect(db_path) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                '''
-                SELECT
-                    id,
-                    name,
-                    smiles,
-                    iteration,
-                    docking_score
-                FROM compound
-                WHERE iteration = 0
-                ORDER BY id
-                '''
-            )
+            _database_queries._legacy_reference_training_rows(cur)
 
             refs = cur.fetchall()
             selected.extend(refs)
@@ -2048,15 +1762,7 @@ def select_training_compounds(
                 1,
                 target_iteration,
             ):
-                cur.execute(
-                    '''
-                    SELECT COUNT(*)
-                    FROM compound
-                    WHERE iteration = %s
-                      AND docking_score IS NOT NULL
-                    ''',
-                    (iteration,),
-                )
+                _database_queries._legacy_docked_training_count(cur, (iteration,))
 
                 n = cur.fetchone()[0]
 
@@ -2072,25 +1778,10 @@ def select_training_compounds(
                     math.ceil(n * top_fraction),
                 )
 
-                cur.execute(
-                    '''
-                    SELECT
-                        id,
-                        name,
-                        smiles,
-                        iteration,
-                        docking_score
-                    FROM compound
-                    WHERE iteration = %s
-                      AND docking_score IS NOT NULL
-                    ORDER BY docking_score ASC
-                    LIMIT %s
-                    ''',
-                    (
+                _database_queries._legacy_docked_training_rows(cur, (
                         iteration,
                         n_select,
-                    ),
-                )
+                    ))
 
                 rows = cur.fetchall()
                 selected.extend(rows)
@@ -2428,26 +2119,12 @@ def insert_generated(csv_file, iteration, target_count, db_path, cpus=1):
 
 
 def get_reference_groups(iteration, db_path):
+    from graft import database as _database_queries
     groups = {}
 
     with db_connect(db_path) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                '''
-                SELECT
-                    id,
-                    name,
-                    smiles,
-                    similar_to,
-                    similarity
-                FROM compound
-                WHERE iteration = %s
-                  AND docking_score IS NULL
-                  AND similar_to IS NOT NULL
-                ORDER BY similar_to, id
-                ''',
-                (iteration,),
-            )
+            _database_queries._legacy_reference_group_rows(cur, (iteration,))
 
             for (
                 compound_id,
@@ -2864,6 +2541,7 @@ CORECONS_FALLBACK False"""
 LIGANDFILE {ligand_file}
 
 PRECISION SP
+MAX_ITERATIONS 50
 
 POSE_OUTTYPE ligandlib
 POSES_PER_LIG {poses_per_lig}
@@ -3227,6 +2905,7 @@ def merge_best_pose_files(
 
 
 def update_scores(score_file, db_path):
+    from graft import database as _database_queries
     scores = []
 
     with score_file.open(
@@ -3260,23 +2939,10 @@ def update_scores(score_file, db_path):
     with db_connect(db_path) as conn:
         with conn.cursor() as cur:
             for score, compound_id in scores:
-                cur.execute(
-                    '''
-                    UPDATE compound
-                    SET
-                        docking_score = %s,
-                        state = 'docked',
-                        failed_stage = NULL,
-                        failure_message = NULL,
-                        modified_at = CURRENT_TIMESTAMP
-                    WHERE id = %s
-                    RETURNING id
-                    ''',
-                    (
+                _database_queries._legacy_store_docking_scores(cur, (
                         score,
                         compound_id,
-                    ),
-                )
+                    ))
 
                 if cur.fetchone() is not None:
                     updated += 1
@@ -3548,25 +3214,13 @@ def select_iteration_docking_top(
     limit_count,
     db_path,
 ):
+    from graft import database as _database_queries
     with db_connect(db_path) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    id,
-                    name,
-                    docking_score
-                FROM compound
-                WHERE iteration = %s
-                  AND docking_score IS NOT NULL
-                ORDER BY docking_score ASC, id ASC
-                LIMIT %s
-                """,
-                (
+            _database_queries._legacy_docking_top_rows(cur, (
                     iteration,
                     limit_count,
-                ),
-            )
+                ))
 
             return cur.fetchall()
 
@@ -3904,6 +3558,7 @@ def update_prime_gbsa_scores(
     db_path,
     allowed_ids=None,
 ):
+    from graft import database as _database_queries
     rows = []
 
     with score_file.open(
@@ -3940,132 +3595,51 @@ def update_prime_gbsa_scores(
 
     with db_connect(db_path) as conn:
         with conn.cursor() as cur:
-            cur.executemany(
-                """
-                UPDATE compound
-                SET
-                    prime_gbsa_score = %s,
-                    state = 'prime_gbsa_done',
-                    failed_stage = NULL,
-                    failure_message = NULL,
-                    modified_at = CURRENT_TIMESTAMP
-                WHERE id = %s AND iteration >= 0 AND prime_gbsa_score IS NULL
-                """,
-                rows,
-            )
+            _database_queries._legacy_store_prime_scores(cur, rows)
             updated = cur.rowcount
 
     return updated
+
+
+def _prime_reference_rows(args):
+    from graft import database as _database_queries
+    with open_sqlite(args.db_path) as conn:
+        top_rows = _database_queries._legacy_prime_reference_rows(conn).fetchall()
+    return top_rows
+
+
+def _prime_scored_ids(args, top_ids, placeholders):
+    from graft import database as _database_queries
+    with open_sqlite(args.db_path) as _conn:
+        done_ids = {
+            row[0]
+            for row in _database_queries._legacy_existing_prime_ids(_conn, top_ids, placeholders=placeholders)
+        }
+    return done_ids
+
+
+def _prime_elite_rows(iteration, args):
+    from graft import database as _database_queries
+    with db_connect(args.db_path) as conn:
+        with conn.cursor() as cur:
+            _database_queries._legacy_prime_elite_rows(cur, (
+                    iteration,
+                    args.prime_gbsa_elite_count,
+                ))
+
+            prime_gbsa_elites = cur.fetchall()
+    return prime_gbsa_elites
 
 
 def _prepare_prime_gbsa_input_files(
     iteration: int, args, prime_gbsa_dir: Path, best_poses: Path, top_rows,
 ) -> None:
     """Build new-batch inputs after the caller verifies retirement of saved work."""
-    top_tsv = (
-        prime_gbsa_dir
-        / "docking_top.tsv"
+    import sys
+    from graft.stages import prime_gbsa_flow
+    return prime_gbsa_flow._prepare_prime_gbsa_input_files(
+        iteration, args, prime_gbsa_dir, best_poses, top_rows, _legacy=sys.modules[__name__],
     )
-
-    with top_tsv.open(
-        "w",
-        encoding="utf-8",
-        newline="",
-    ) as f:
-        writer = csv.writer(
-            f,
-            delimiter="\t",
-        )
-
-        writer.writerow(
-            [
-                "id",
-                "name",
-                "docking_score",
-            ]
-        )
-
-        writer.writerows(
-            top_rows
-        )
-
-    ids_file = (
-        prime_gbsa_dir
-        / "ids.txt"
-    )
-
-    ids_file.write_text(
-        "\n".join(
-            str(row[0])
-            for row in top_rows
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    receptor_file = (
-        prime_gbsa_dir
-        / "receptor.maegz"
-    )
-
-    if args.prime_gbsa_receptor is not None:
-        receptor_source = (
-            args.prime_gbsa_receptor
-        )
-
-        if not receptor_source.exists():
-            raise FileNotFoundError(
-                f"prime_gbsa receptor not found: {receptor_source}"
-            )
-
-        if receptor_source.resolve() != receptor_file.resolve():
-            shutil.copy2(receptor_source, receptor_file)
-
-    else:
-        # This is a new queue, not recovery. Re-extract from the current grid.
-        receptor_file.unlink(missing_ok=True)
-        extractor = (
-            create_grid_receptor_extractor(
-                prime_gbsa_dir
-            )
-        )
-
-        run_command(
-            [
-                args.schrodinger / "run",
-                extractor,
-                args.grid,
-                receptor_file,
-            ],
-            cwd=prime_gbsa_dir,
-        )
-
-    pv_builder = (
-        create_prime_gbsa_pv_builder(
-            prime_gbsa_dir
-        )
-    )
-
-    pv_file = (
-        prime_gbsa_dir
-        / "prime_gbsa_input.maegz"
-    )
-    pv_file.unlink(missing_ok=True)
-
-    pv_command = [args.schrodinger / 'run', pv_builder, receptor_file,
-                  best_poses, ids_file, pv_file]
-    if iteration == 0:
-        import json
-        reference_map = prime_gbsa_dir / 'reference_ids.json'
-        reference_map.write_text(json.dumps({row[1]: row[0] for row in top_rows}))
-        pv_command.append(reference_map)
-    run_command(pv_command, cwd=prime_gbsa_dir)
-
-    for old_file in prime_gbsa_dir.glob(
-        "*-out.maegz"
-    ):
-        old_file.unlink()
-
 
 
 def _recover_prime_gbsa_work(
@@ -4073,34 +3647,13 @@ def _recover_prime_gbsa_work(
     submit_or_poll, job_file, persist_atomtyping_failures,
 ):
     """Recover saved work using dependencies captured before loading its record."""
-    if active is not None and active.get('mode')=='adam_prime_batch_v1':
-        from graft.prime_gbsa_local import poll_batch
-        return poll_batch(iteration,args,prime_gbsa_dir,active)
-    if active is not None and active.get("mode") == "compound_queue_v1":
-        from graft.prime_gbsa_queue import poll_queue
-        return poll_queue(iteration, args, prime_gbsa_dir, active)
-    if active is not None and active.get("mode") == "native_batch_v1":
-        from graft.prime_gbsa_batch import poll_batch
-        return poll_batch(iteration, args, prime_gbsa_dir, active)
-    if active is not None:
-        from graft.prime_gbsa_streaming import collect_completed_subjobs
-        from graft.schrodinger_guard import submission_guard
-        if not submit_or_poll(active["command"], prime_gbsa_dir, active["compound_ids"],
-                              wait_seconds=getattr(args, "prime_gbsa_license_retry_seconds", 300),
-                              retries=getattr(args, "prime_gbsa_license_retries", 3),
-                              on_completed_subjobs=lambda record, jobs: collect_completed_subjobs(
-                                  args, iteration, prime_gbsa_dir, record, jobs),
-                              submission_fence=lambda: submission_guard(args.schrodinger, "prime_gbsa")):
-            return None
-        updated = finish_iteration_prime_gbsa(iteration, args, prime_gbsa_dir, active["compound_ids"])
-        persist_atomtyping_failures(prime_gbsa_dir, args.db_path)
-        # A legacy batch already contains all its final native structures.
-        output_file = max(prime_gbsa_dir.glob('*-out.maegz'), key=lambda path: path.stat().st_mtime)
-        pending_coordinates = prime_gbsa_dir / 'prime_gbsa_final.pending.maegz'
-        shutil.copy2(output_file, pending_coordinates)
-        pending_coordinates.replace(prime_gbsa_dir / 'prime_gbsa_final.maegz')
-        job_file(prime_gbsa_dir).unlink()
-        return updated
+    import sys
+    from graft.stages import prime_gbsa_flow
+    return prime_gbsa_flow._recover_prime_gbsa_work(
+        iteration, args, prime_gbsa_dir, active,
+        submit_or_poll=submit_or_poll, job_file=job_file,
+        persist_atomtyping_failures=persist_atomtyping_failures, _legacy=sys.modules[__name__],
+    )
 
 
 def run_iteration_prime_gbsa(
@@ -4110,236 +3663,31 @@ def run_iteration_prime_gbsa(
     glide_dir,
     compound_ids=None,
 ):
-    from graft.prime_gbsa_async import load_job, submit_or_poll, job_file, persist_atomtyping_failures
-    prime_gbsa_dir = stage_in_iteration(iteration_dir, 'prime_gbsa')
-    active = load_job(prime_gbsa_dir)
-    if active is not None:
-        return _recover_prime_gbsa_work(
-            iteration, args, prime_gbsa_dir, active,
-            submit_or_poll=submit_or_poll, job_file=job_file,
-            persist_atomtyping_failures=persist_atomtyping_failures,
-        )
-
-    from graft.prime_gbsa_batch import other_submission
-    if other_submission(args, prime_gbsa_dir) is not None:
-        # Do not reserve a second batch: a waiting native manifest would also
-        # prevent an older individual queue from refilling its remaining slots.
-        print(f'Iteration {iteration}: Prime waiting for another iteration to retire.')
-        return None
-
-    if iteration == 0:
-        with open_sqlite(args.db_path) as conn:
-            top_rows = conn.execute(
-                'SELECT id,name,docking_score FROM compound WHERE iteration=0 ORDER BY id'
-            ).fetchall()
-        from graft import database
-        priority_ids = database.attraction_order_ids(args.db_path, 0, 'prime_gbsa', [r[0] for r in top_rows])
-        by_id = {r[0]: r for r in top_rows}
-        top_rows = [by_id[cid] for cid in priority_ids]
-    else:
-        from graft import database
-        top_rows = database.prime_selection_rows(
-            args.db_path, iteration, args.prime_gbsa_input_count, database.amber_keep_count(args),
-        )
-
-    if compound_ids is not None:
-        claimed_ids = set(compound_ids)
-        top_rows = [row for row in top_rows if row[0] in claimed_ids]
-
-    if top_rows:
-        top_ids = [row[0] for row in top_rows]
-        placeholders = ",".join("?" for _ in top_ids)
-        with open_sqlite(args.db_path) as _conn:
-            done_ids = {
-                row[0]
-                for row in _conn.execute(
-                    f"SELECT id FROM compound WHERE id IN ({placeholders}) AND prime_gbsa_score IS NOT NULL",
-                    top_ids,
-                )
-            }
-        top_rows = [row for row in top_rows if row[0] not in done_ids]
-
-    if not top_rows:
-        print()
-        print(
-            "prime_gbsa skipped: no docked compounds."
-        )
-        return 0
-
-    best_poses = args.reference_poses if iteration == 0 else glide_dir / 'best_poses.maegz'
-
-    if not best_poses.exists():
-        print()
-        print(
-            "WARNING: prime_gbsa skipped because "
-            f"{best_poses} does not exist."
-        )
-        return 0
-
-    prime_gbsa_dir = stage_in_iteration(iteration_dir, 'prime_gbsa')
-
-    prime_gbsa_dir.mkdir(
-        parents=True,
-        exist_ok=True,
+    """Compatibility entry point for the Prime stage implementation."""
+    import sys
+    from graft.stages import prime_gbsa_flow
+    return prime_gbsa_flow.run_iteration_prime_gbsa(
+        iteration, args, iteration_dir, glide_dir, compound_ids, _legacy=sys.modules[__name__],
     )
-    from graft.prime_gbsa_queue import prepare_new_calculation
-    prepare_new_calculation(args, prime_gbsa_dir)
-
-    _prepare_prime_gbsa_input_files(
-        iteration, args, prime_gbsa_dir, best_poses, top_rows,
-    )
-
-    print()
-    print("PRIME_GBSA (Prime)")
-    print("-" * 70)
-    print(
-        f"Docking top input   : {len(top_rows)}"
-    )
-
-    if getattr(args,'prime_gbsa_local_compute',False):
-        from graft.prime_gbsa_local import create_batch, poll_batch
-    else:
-        from graft.prime_gbsa_batch import create_batch, poll_batch
-    record = create_batch(args, prime_gbsa_dir, [row[0] for row in top_rows])
-    return poll_batch(iteration, args, prime_gbsa_dir, record)
 
 
 def finish_iteration_prime_gbsa(iteration, args, prime_gbsa_dir, compound_ids):
-    from graft.stages._logging import detail
-    output_candidates = sorted(
-        prime_gbsa_dir.glob(
-            "*-out.maegz"
-        ),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
+    """Compatibility entry point for the Prime stage implementation."""
+    import sys
+    from graft.stages import prime_gbsa_flow
+    return prime_gbsa_flow.finish_iteration_prime_gbsa(
+        iteration, args, prime_gbsa_dir, compound_ids, _legacy=sys.modules[__name__],
     )
-
-    if not output_candidates:
-        raise RuntimeError(
-            "PRIME_GBSA (Prime) completed without an *-out.maegz file."
-        )
-
-    output_file = (
-        output_candidates[0]
-    )
-
-    score_extractor = (
-        create_prime_gbsa_score_extractor(
-            prime_gbsa_dir
-        )
-    )
-
-    score_file = (
-        prime_gbsa_dir
-        / "prime_gbsa_scores.tsv"
-    )
-
-    run_command(
-        [
-            args.schrodinger / "run",
-            score_extractor,
-            output_file,
-            score_file,
-        ],
-        cwd=prime_gbsa_dir,
-    )
-
-    updated = update_prime_gbsa_scores(
-        score_file, args.db_path, allowed_ids=compound_ids
-    )
-
-    with db_connect(args.db_path) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    id,
-                    name,
-                    docking_score,
-                    prime_gbsa_score
-                FROM compound
-                WHERE iteration = %s
-                  AND prime_gbsa_score IS NOT NULL
-                ORDER BY prime_gbsa_score ASC, id ASC
-                LIMIT %s
-                """,
-                (
-                    iteration,
-                    args.prime_gbsa_elite_count,
-                ),
-            )
-
-            prime_gbsa_elites = cur.fetchall()
-
-    elite_file = (
-        prime_gbsa_dir
-        / "prime_gbsa_top.tsv"
-    )
-
-    with elite_file.open(
-        "w",
-        encoding="utf-8",
-        newline="",
-    ) as f:
-        writer = csv.writer(
-            f,
-            delimiter="\t",
-        )
-
-        writer.writerow(
-            [
-                "id",
-                "name",
-                "docking_score",
-                "prime_gbsa_score",
-            ]
-        )
-
-        writer.writerows(
-            prime_gbsa_elites
-        )
-
-    detail(
-        f"prime_gbsa scores DB   : {updated}"
-    )
-    detail(
-        f"GBSA elite count    : {len(prime_gbsa_elites)}"
-    )
-
-    if prime_gbsa_elites:
-        detail(
-            f"Best GBSA score     : {prime_gbsa_elites[0][3]}"
-        )
-
-    return updated
 
 
 def print_iteration_statistics(
     iteration,
     db_path,
 ):
+    from graft import database as _database_queries
     with db_connect(db_path) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    COUNT(*),
-                    COUNT(docking_score),
-                    COUNT(prime_gbsa_score),
-                    MIN(docking_score),
-                    AVG(docking_score),
-                    MAX(docking_score),
-                    MIN(prime_gbsa_score),
-                    AVG(prime_gbsa_score),
-                    MAX(prime_gbsa_score),
-                    MIN(similarity),
-                    AVG(similarity),
-                    MAX(similarity)
-                FROM compound
-                WHERE iteration = %s
-                """,
-                (iteration,),
-            )
+            _database_queries._legacy_iteration_statistics(cur, (iteration,))
 
             (
                 total,

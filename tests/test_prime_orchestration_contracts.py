@@ -179,6 +179,39 @@ def test_saved_prime_modes_bypass_all_new_input_preparation(prime_case, monkeypa
     assert not (case.directory/'docking_top.tsv').exists()
 
 
+@pytest.mark.parametrize('phase',['finish','failures','copy','publish'])
+def test_legacy_publication_failure_retains_saved_job_and_original_result(
+        prime_case,monkeypatch,phase):
+    case=prime_case()
+    active={'command':['/suite/prime'],'compound_ids':[2,1],'job_id':'saved-id'}
+    monkeypatch.setattr(prime_gbsa_async,'load_job',lambda folder:active)
+    monkeypatch.setattr(prime_gbsa_async,'submit_or_poll',lambda *a,**kw:True)
+    job=prime_gbsa_async.job_file(case.directory)
+    saved=json.dumps(active);job.write_text(saved)
+    events=[]
+    def checkpoint(name):
+        events.append(name)
+        if name==phase:raise case.failure
+    def finish(*args):checkpoint('finish');return 12
+    monkeypatch.setattr(c,'finish_iteration_prime_gbsa',finish)
+    monkeypatch.setattr(prime_gbsa_async,'persist_atomtyping_failures',lambda *a:checkpoint('failures'))
+    original_copy,original_replace=c.shutil.copy2,Path.replace
+    def copy(source,target,*a,**kw):
+        if Path(target).name=='prime_gbsa_final.pending.maegz':checkpoint('copy')
+        return original_copy(source,target,*a,**kw)
+    def replace(path,target):
+        if path.name=='prime_gbsa_final.pending.maegz':checkpoint('publish')
+        return original_replace(path,target)
+    monkeypatch.setattr(c.shutil,'copy2',copy)
+    monkeypatch.setattr(Path,'replace',replace)
+    with pytest.raises(RuntimeError) as caught:case.run()
+    assert caught.value is case.failure
+    assert events==['finish','failures','copy','publish'][:['finish','failures','copy','publish'].index(phase)+1]
+    assert job.read_text()==saved
+    assert case.old.read_bytes()==b'old native result'
+    assert not (case.directory/'prime_gbsa_final.maegz').exists()
+
+
 @pytest.mark.parametrize('ready',[False,True])
 def test_legacy_prime_retains_job_until_result_publication(prime_case, monkeypatch, ready):
     case=prime_case();active={'command':['/suite/prime_mmgbsa'],'compound_ids':[2,1],'job_id':'saved-id'}

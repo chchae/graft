@@ -139,6 +139,18 @@ def amber(request):
     return {'status': 'done', 'request': request}
 
 
+def verify_md_tree(suite, identity):
+    # Match scientific result collection: a successful multisim parent may
+    # retain canceled/failed children from attempts it recovered internally.
+    output = subprocess.check_output(
+        [suite + '/jsc', 'info', '--json', '--tree', identity], text=True, timeout=30)
+    jobs = [json.loads(line) for line in output.splitlines() if line.strip()]
+    parent = next((job for job in jobs if job.get('jobId') == identity), None)
+    if (parent is None or parent.get('status') != 'DONE' or
+            any(job.get('status') not in {'DONE', 'FAILED', 'STOPPED', 'CANCELED'} for job in jobs)):
+        raise RuntimeError('MD parent is not DONE or children are active or uncertain')
+
+
 def md(request):
     base = cleanup_base(request['base'])
     cid = request['id']
@@ -168,10 +180,7 @@ def md(request):
             if journal != record['md'] or not journal.get('job_id') or not journal.get('downloaded'):
                 raise RuntimeError('MD cleanup journal differs from committed result')
             suite = request['selection']['settings']['suite']
-            output = subprocess.check_output([suite + '/jsc', 'info', '--json', journal['job_id']], text=True, timeout=30)
-            jobs = [json.loads(line) for line in output.splitlines() if line.strip()]
-            if not any(j.get('jobId') == journal['job_id'] for j in jobs) or any(j.get('status') != 'DONE' for j in jobs):
-                raise RuntimeError('MD parent/children are active, failed or uncertain')
+            verify_md_tree(suite, journal['job_id'])
         archive = root / 'cleanup-evidence.tar'
         if request['action'] == 'archive':
             pending = archive.with_suffix('.pending')
@@ -239,13 +248,7 @@ def md_run(request):
                 raise RuntimeError('MD run compound cleanup receipt differs')
             for record in proof['native']:
                 identity = record['md']['job_id']
-                output = subprocess.check_output([
-                    selection['settings']['suite'] + '/jsc', 'info', '--json', identity],
-                    text=True, timeout=30)
-                jobs = [json.loads(line) for line in output.splitlines() if line.strip()]
-                if (not any(j.get('jobId') == identity for j in jobs)
-                        or any(j.get('status') != 'DONE' for j in jobs)):
-                    raise RuntimeError('MD run still has active, failed or uncertain native work')
+                verify_md_tree(selection['settings']['suite'], identity)
         archive = root / 'cleanup-run-evidence.tar'
         if request['action'] == 'archive':
             pending = archive.with_suffix('.pending')

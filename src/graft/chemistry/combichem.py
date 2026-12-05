@@ -100,11 +100,8 @@ def _terminal_cuts(mol, sidechain, core_atoms):
 
 
 def _retained_core_query(scaffold):
-    # SMARTS serialization may reorder atoms: remove dummies using parsed indices.
-    core = Chem.RWMol(Chem.MolFromSmarts(Chem.MolToSmarts(scaffold)))
-    for index in sorted((atom.GetIdx() for atom in core.GetAtoms() if atom.GetAtomicNum() == 0), reverse=True):
-        core.RemoveAtom(index)
-    return core.GetMol()
+    from graft.chemistry.libinvent_decomposition import retained_core_query
+    return retained_core_query(scaffold)
 
 
 def prepare_single_elite_scaffold(elite, previous, docking_smarts, *, selected_cuts=None):

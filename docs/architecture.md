@@ -1,5 +1,30 @@
 # Architecture
 
+2026-12-05 completed ownership follow-up:
+
+- `database.py` is the stable SQL API facade. `_persistence/` owns foundation,
+  generation, Glide, growth, MD, reporting/scoring and legacy cursor queries.
+  Call-scoped API bindings preserve compatibility hooks without temporary global
+  mutation. Atomic claims and caller-owned transaction/lifetime boundaries remain.
+- `chemistry/libinvent_decomposition.py` owns pure layout/decomposition/hydrogen
+  fallback/retained-query algorithms. Refinement imports those implementations;
+  `_core` and decoration wrappers retain the prior dynamic override surfaces.
+- `config.combichem_3d_settings` composes focused helpers and returns the original
+  mutable configuration form. Stage/driver runtime option semantics are retained.
+- Slurm source identity includes private persistence implementations. Runtime
+  source versions must be preserved for old-job recovery; no checksum bypass is
+  permitted. See the latest progress/handoff entries for verification and rollout.
+
+Earlier 2026-12-05 delivery (DB boundary subsequently completed above): Prime's four active orchestration bodies are in
+`stages/prime_gbsa_flow.py`, reached through the unchanged core compatibility APIs
+and their explicit legacy hook namespace. Three Prime SQL read bridges remain
+in core for the later fingerprint-aware database boundary. The driver delegates
+its Glide native/manifest/cleanup evidence gate to
+`glide_recovery.supervisor_completion_reason`; the gate is read-only and retains
+local-evidence short circuits, late native suite lookup and query binding order.
+See `refactoring/PROGRESS.md` for current verification. Historical counts below
+describe their stated November snapshots.
+
 Changed-source Glide recovery is restricted to original JobIds with native input
 SHA256 verification, with no new claims/submission or global checksum rewrite.
 [Incident and limits](diagnostics/GLIDE_INPUT_RECOVERY.md). Latest full suite:

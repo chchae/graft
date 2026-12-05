@@ -27,6 +27,42 @@ def load_record(directory):
     return json.loads(path.read_text()) if path.exists() else None
 
 
+def supervisor_completion_reason(directory: Path, args, *, queries) -> str | None:
+    """Inspect saved/native evidence without claiming, collecting or submitting.
+
+    The supervisor supplies its query binding and retains exception reporting.
+    Resolve args.schrodinger only when a native query is needed: local recovery
+    evidence and completed cleanup receipts must short-circuit first.
+    """
+    from graft.glide_local_cleanup import pending_cleanup, cleanup_completed
+    if pending_cleanup(directory):
+        return 'Prime Glide results/shared cleanup still require recovery'
+    if cleanup_completed(directory):
+        return None
+    # Capture both bindings once, matching the former driver's local import.
+    record_loader, timeout_checker = load_record, has_timeouts
+    for record_path in directory.glob('*/glide_job.json'):
+        record = record_loader(record_path.parent)
+        if not record.get('job_id'):
+            return 'Glide launch identity remains uncertain'
+        if timeout_checker(record) and not record.get('timeout_results_imported'):
+            return f"Glide timeout results require recovery: {record['job_id']}"
+        if not record.get('downloaded'):
+            details = queries.job_details(args.schrodinger, record['job_id'])
+            if any(job.get('status') not in queries.TERMINAL for job in details):
+                return f"saved Glide job still active: {record['job_id']}"
+    jobs = queries.active_jobs(args.schrodinger)
+    directory = directory.resolve()
+    for job in jobs:
+        launch = job.get('spec', {}).get('launchParams', {}).get('launchDirectory')
+        belongs = (launch and Path(launch).resolve().is_relative_to(directory)) or (
+            str(directory) + '/' in job.get('commandLine', '')
+        )
+        if belongs:
+            return f"external job still active: {job['jobId']}"
+    return None
+
+
 def output_paths(directory):
     """Follow the saved input basename; retain legacy and lost-record recovery."""
     directory = Path(directory)

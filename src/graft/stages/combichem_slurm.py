@@ -48,6 +48,9 @@ def signature(cfg, flags):
     sources = list(Path(__file__).resolve().parent.glob('combichem*.py'))
     sources += list(Path(__file__).resolve().parents[1].joinpath('chemistry/combichem3d').glob('*.py'))
     sources += [Path(__file__).resolve().parents[1]/name for name in ('config.py','database.py','amber_slurm_control.py')]
+    # The database facade delegates to these implementation files. Keep them
+    # inside the same source-change fence formerly provided by database.py.
+    sources += list(Path(__file__).resolve().parents[1].joinpath('_persistence').rglob('*.py'))
     inputs = [Path(cfg['config-path'])]
     inputs += [Path(cfg[key]) for key in ('parents','history','receptor','sidechain-library',
                'reference-smiles','reference-source-poses') if cfg.get(key)

@@ -137,6 +137,7 @@ def test_prepare_copies_only_exact_failed_states_preserving_science(project, tmp
     task = enroll(project)
     out = tmp_path/'retry'
     result = native.prepare(dict(payload=task['payload'], output=str(out)), structures())
+    assert Path(result['input']).name == 'glide.in'
     rows = list(structures().StructureReader(out/'ligands.maegz'))
     assert [p.title for p in rows] == ['CMPID_2', 'CMPID_2']
     original = (group/'glide_10.in').read_text().splitlines()
@@ -229,14 +230,15 @@ def test_changed_frozen_inputs_and_downstream_work_block_retry(project, tmp_path
         database.claim_glide_license_retry(args.db_path, 1, 0)
 
 
-def test_license_error_requeues_but_successful_fallback_does_not(project, monkeypatch, tmp_path):
+@pytest.mark.parametrize('basename', ['glide_license_retry', 'glide'])
+def test_license_error_requeues_but_successful_fallback_does_not(project, monkeypatch, tmp_path, basename):
     args, root, _ = project
     task = enroll(project)
     database.claim_glide_license_retry(args.db_path, 1, 0)
     folder = root/'license-retries'/f"task_{task['id']}"/'attempt_1';folder.mkdir(parents=True)
-    inp = folder/'glide_license_retry.in';inp.write_text('saved retry')
+    inp = folder/(basename+'.in');inp.write_text('saved retry')
     save_record(folder, dict(job_id='retry-native', downloaded=True, command=['/suite/glide', str(inp)]))
-    (folder/'glide_license_retry.log').write_text(LICENSE)
+    (folder/(basename+'.log')).write_text(LICENSE)
     monkeypatch.setattr(retry, 'group_status', lambda *a, **kw: 'FAILED')
     retry.run_tail(args, 1, root, None, None)
     task = database.glide_license_retries(args.db_path, 1)[0]
@@ -344,15 +346,16 @@ def test_repeated_license_failure_moves_behind_untried_work(project):
     assert second != first
 
 
-def test_success_after_temporary_license_warning_does_not_redock(project, monkeypatch):
+@pytest.mark.parametrize('basename', ['glide_license_retry', 'glide'])
+def test_success_after_temporary_license_warning_does_not_redock(project, monkeypatch, basename):
     args, root, _ = project
     task = enroll(project)
     database.claim_glide_license_retry(args.db_path, 1, 0)
     folder = root/'license-retries'/f"task_{task['id']}"/'attempt_1';folder.mkdir(parents=True)
-    inp = folder/'glide_license_retry.in';inp.write_text('saved retry')
+    inp = folder/(basename+'.in');inp.write_text('saved retry')
     save_record(folder, dict(job_id='retry-native', downloaded=True, command=['/suite/glide', str(inp)]))
-    (folder/'glide_license_retry.log').write_text(LICENSE+'Later native retry succeeded.\n')
-    write_poses(folder/'glide_license_retry_lib.maegz', [Pose(2, -7, index=1)])
+    (folder/(basename+'.log')).write_text(LICENSE+'Later native retry succeeded.\n')
+    write_poses(folder/(basename+'_lib.maegz'), [Pose(2, -7, index=1)])
     monkeypatch.setattr(retry, 'group_status', lambda *a, **kw: 'DONE')
     calls = []
     monkeypatch.setattr(retry, '_collect', lambda *a: calls.append(True))

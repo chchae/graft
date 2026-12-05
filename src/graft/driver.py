@@ -301,24 +301,10 @@ def external_completion_reason(args, iteration, stage):
         if stage == "prime_gbsa" and load_prime(stage_in_iteration(directory, 'prime_gbsa')) is not None:
             return "prime_gbsa queue still requires recovery"
         if stage == "glide":
-            from graft.glide_local_cleanup import pending_cleanup, cleanup_completed
-            glide_directory = stage_in_iteration(directory, 'glide')
-            if pending_cleanup(glide_directory):
-                return 'Prime Glide results/shared cleanup still require recovery'
-            if cleanup_completed(glide_directory):
-                return None  # Durable receipt includes terminal native evidence and local checksums.
-            from graft.glide_recovery import load_record, has_timeouts
-            for record_path in (stage_in_iteration(directory, 'glide')).glob("*/glide_job.json"):
-                record = load_record(record_path.parent)
-                if not record.get("job_id"):
-                    return "Glide launch identity remains uncertain"
-                if has_timeouts(record) and not record.get('timeout_results_imported'):
-                    return f"Glide timeout results require recovery: {record['job_id']}"
-                # Already downloaded records were verified terminal by the worker.
-                if not record.get("downloaded"):
-                    details = guard.job_details(args.schrodinger, record["job_id"])
-                    if any(job.get("status") not in guard.TERMINAL for job in details):
-                        return f"saved Glide job still active: {record['job_id']}"
+            from graft.glide_recovery import supervisor_completion_reason
+            return supervisor_completion_reason(
+                stage_in_iteration(directory, 'glide'), args, queries=guard,
+            )
         jobs = guard.active_jobs(args.schrodinger)
     except Exception as exc:
         return f"cannot verify JobServer completion: {exc}"
@@ -375,6 +361,8 @@ def _report_pending_stage(
                                                 'Existing Prime claims still running')))
     routine_md_gbsa_poll = (rc == 0 and stage == 'md-gbsa'
                            and reason.startswith('MD-GBSA still pending for compound '))
+    routine_amber_poll = (rc == 0 and stage == 'amber-gbsa'
+                          and reason.endswith(' compounds still running Amber GBSA screening'))
     report = progress if routine_prime_gbsa_poll or routine_md_gbsa_poll else print
     timing = ''
     if stage == 'md-gbsa':
@@ -382,7 +370,7 @@ def _report_pending_stage(
         summary = md_pending_summary(args, iteration)
         if summary:
             reason += '; ' + summary
-    if stage in {'amber-gbsa', 'md-gbsa'}:
+    if stage in {'amber-gbsa', 'md-gbsa'} and not routine_amber_poll:
         elapsed = database.stage_elapsed(args.db_path, iteration, stage)
         if elapsed is not None:
             timing = (f'; elapsed={format_elapsed(elapsed)}'
@@ -391,6 +379,10 @@ def _report_pending_stage(
                       + f'; current_time={current_time()}')
     pending_key = (rc, reason)  # Elapsed time alone is not a progress change.
     if stage != 'amber-gbsa' or rc != 0 or pending_key != previous_pending:
+        if routine_amber_poll:
+            running = reason.removesuffix(' Amber GBSA screening').replace(' still running', ' running')
+            report(f"[driver  ] iteration {iteration}: {stage}: {running}; {current_time()}.", flush=True)
+            return pending_key
         display_reason = (reason.removesuffix(' Amber GBSA screening')
                           if stage == 'amber-gbsa' else reason)
         report(f"[driver  ] iteration {iteration}: {stage} pending: {display_reason}{timing}.", flush=True)

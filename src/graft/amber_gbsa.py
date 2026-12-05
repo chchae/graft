@@ -290,7 +290,7 @@ def poll(args, iteration, directory, record):
     updated = database.store_amber_results(args.db_path, iteration, results, record['compound_ids'],
                                          **({'retry_run_id': record['run_id']} if record.get('retry_failed') else {}))
     if updated:
-        print(f"Amber {record['run_id']}: DB updated={updated}; completed results committed.", flush=True)
+        print(f"Amber {record['run_id']}: DB updated={updated};", flush=True)
     if slurm and native is None:
         native = amber_slurm.job_state(directory, record)
     resolved = amber_slurm.resolve_timeouts(record, saved_input, native, snapshot) if native else None

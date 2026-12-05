@@ -46,38 +46,10 @@ def assemble_pair(scaffold, decorators):
 
 
 def decompose(smiles, scaffold):
-    """Preserve heavy-only matching; accept H fallbacks only after exact assembly."""
+    """Compatibility entry retaining the existing core/assembly override hooks."""
     from graft import _core
-    pair = _core.decompose_elite_for_libinvent(smiles, scaffold)
-    if pair is not None:
-        return pair
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        return None
-    expanded = Chem.AddHs(mol)
-    query, sites, labels, dummies, plain = _core._scaffold_attachment_layout(scaffold)
-    for match in expanded.GetSubstructMatches(query, useChirality=False, uniquify=False):
-        core = {match[i] for i in range(len(match)) if i not in dummies}
-        roots = [match[sites[label]['dummy_qidx']] for label in labels]
-        if not any(expanded.GetAtomWithIdx(i).GetAtomicNum() == 1 for i in roots):
-            continue
-        if any(expanded.GetAtomWithIdx(i).GetAtomicNum() == 1 for i in core):
-            continue
-        # Retain all existing undeclared-branch, overlap and core-contact checks.
-        parts = _core._decompose_elite_match(expanded, match, sites, labels, dummies)
-        if parts is None:
-            continue
-        normalized = []
-        for part, root in zip(parts, roots):
-            atom = expanded.GetAtomWithIdx(root)
-            if atom.GetAtomicNum() == 1 and atom.GetIsotope() == 0:
-                normalized.append('*')
-            else:
-                with rdBase.BlockLogs():
-                    fragment = Chem.RemoveHs(Chem.MolFromSmiles(part))
-                normalized.append(_core._normalize_libinvent_decorator_dummy(
-                    Chem.MolToSmiles(fragment, isomericSmiles=True)))
-        decorators = '|'.join(normalized)
-        if assemble_pair(plain, decorators) == Chem.MolToSmiles(mol, isomericSmiles=True):
-            return plain, decorators
-    return None
+    from graft.chemistry.libinvent_decomposition import decompose_with_hydrogen
+    return decompose_with_hydrogen(
+        smiles, scaffold, _hooks=_core,
+        _assemble=lambda *args: assemble_pair(*args),
+    )

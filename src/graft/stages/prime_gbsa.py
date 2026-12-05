@@ -11,12 +11,10 @@ from graft.prime_gbsa_async import (PrimeAtomTypingError, PrimeReconciliationPen
 
 
 def eligible_iteration(args):
+    from graft import database as _database_queries
     with c.open_sqlite(args.db_path) as conn:
         iterations = [
-            row[0] for row in conn.execute(
-                "SELECT DISTINCT iteration FROM compound "
-                "WHERE iteration=0 OR (iteration>0 AND docking_score IS NOT NULL) ORDER BY iteration"
-            )
+            row[0] for row in _database_queries._legacy_prime_eligible_iterations(conn)
         ]
     for iteration in iterations:
         if (database.has_running_prime_gbsa(args.db_path, iteration)
@@ -28,12 +26,10 @@ def eligible_iteration(args):
 
 @timed_stage("PRIME_GBSA worker")
 def _run_stage(args, requested_iteration):
+    from graft import database as _database_queries
     if requested_iteration is None:
         with c.open_sqlite(args.db_path) as conn:
-            iterations = [row[0] for row in conn.execute(
-                "SELECT DISTINCT iteration FROM compound WHERE iteration=0 "
-                "OR (iteration>0 AND docking_score IS NOT NULL) ORDER BY iteration"
-            )]
+            iterations = [row[0] for row in _database_queries._legacy_prime_eligible_iterations(conn)]
         processed = False
         for iteration in iterations:
             if (load_job(stage_directory(args.output, iteration, 'prime_gbsa')) is not None
@@ -164,11 +160,7 @@ def _run_stage(args, requested_iteration):
     # IDs that were selected but produced no GBSA score become retryable docked compounds.
     with c.open_sqlite(args.db_path) as conn:
         missing = [
-            row[0] for row in conn.execute(
-                f"SELECT id FROM compound WHERE id IN ({','.join('?' for _ in pending)}) "
-                "AND prime_gbsa_score IS NULL AND state=?",
-                [*pending, State.PRIME_GBSA_RUNNING],
-            )
+            row[0] for row in _database_queries._legacy_prime_retryable_claim_ids(conn, [*pending, State.PRIME_GBSA_RUNNING], pending=pending)
         ] if pending else []
     if missing:
         c.set_compound_state(

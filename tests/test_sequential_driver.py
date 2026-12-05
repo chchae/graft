@@ -110,8 +110,8 @@ def test_pending_log_uses_persisted_iteration_stage_elapsed(tmp_path, monkeypatc
         args, tmp_path/'p.toml', 60, [(stage, f'graft.stages.{stage.replace("-", "_")}')],
         30, driver.StopFlag(), once=True,
     )
-    expected = ('iteration 60: amber-gbsa pending: 493 compounds still running; '
-                'elapsed=00:10:00.0; current_time=2026-11-10 14:15:03 KST.' if stage == 'amber-gbsa' else
+    expected = ('iteration 60: amber-gbsa: 493 compounds running; '
+                '2026-11-10 14:15:03 KST.' if stage == 'amber-gbsa' else
                 f'iteration 60: {stage} pending: {reason}; '
                 'elapsed=00:10:00.0 (including waiting, polling and restart recovery); '
                 'current_time=2026-11-10 14:15:03 KST.')
@@ -408,10 +408,10 @@ def test_amber_pending_prints_only_when_remaining_count_or_reason_changes(tmp_pa
     monkeypatch.setattr(database,'stage_elapsed',lambda *a:next(elapsed))
     assert not driver.supervise_iteration(args,tmp_path/'p.toml',1,[('amber-gbsa','module')],30,Stop())
     output=capsys.readouterr().out
-    assert output.count('500 compounds still running')==1
-    assert output.count('498 compounds still running')==1
-    assert 'elapsed=00:00:10.0' in output and 'elapsed=00:00:30.0' in output
-    assert 'elapsed=00:00:20.0' not in output and 'elapsed=00:00:40.0' not in output
+    assert output.count('amber-gbsa: 500 compounds running;')==1
+    assert output.count('amber-gbsa: 498 compounds running;')==1
+    assert 'elapsed=' not in output
+    assert 'current_time=' not in output
     assert len(calls)==4  # Silence does not skip scientific/recovery polls.
 
 

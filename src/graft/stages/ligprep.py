@@ -11,6 +11,7 @@ from graft.stages._logging import work_started, timed_stage
 
 @timed_stage("LigPrep stage worker")
 def _run_stage(args, requested_iteration):
+    from graft import database as _database_queries
     iteration = requested_iteration or c.find_iteration_for_state(
         "ligprep", args.db_path
     )
@@ -37,9 +38,7 @@ def _run_stage(args, requested_iteration):
         # Retire only a known terminal job whose original claims all survived.
         if active is not None and active.get("job_id"):
             with c.open_sqlite(args.db_path) as conn:
-                completed = {cid for cid, state in conn.execute(
-                    "SELECT id,state FROM compound WHERE iteration=?", (iteration,)
-                ) if state not in {State.GENERATED, State.SYNTHETIC_RUNNING, State.LIGPREP_RUNNING}}
+                completed = {cid for cid, state in _database_queries._legacy_ligprep_state_rows(conn, (iteration,)) if state not in {State.GENERATED, State.SYNTHETIC_RUNNING, State.LIGPREP_RUNNING}}
             if active.get("compound_ids") and set(active["compound_ids"]) <= completed:
                 from graft.schrodinger_guard import job_details, TERMINAL
                 jobs = job_details(args.schrodinger, active["job_id"], outdir)
