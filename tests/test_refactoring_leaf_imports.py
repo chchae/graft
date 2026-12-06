@@ -6,6 +6,7 @@ import pytest
 
 
 @pytest.mark.parametrize('module', [
+    'graft.chemistry.property_values', 'graft.native_scripts', 'graft.legacy_workflow',
     'graft.chemistry.smiles', 'graft._job_record', 'graft.stages.prime_gbsa_flow',
     'graft.stages._formatters', 'graft.reference_flow', 'graft.chemistry.libinvent_training',
     'graft.stages.ligprep_flow', 'graft.stages.glide_io',

@@ -51,6 +51,8 @@ def signature(cfg, flags):
     # The database facade delegates to these implementation files. Keep them
     # inside the same source-change fence formerly provided by database.py.
     sources += list(Path(__file__).resolve().parents[1].joinpath('_persistence').rglob('*.py'))
+    sources += [Path(__file__).resolve().parents[1]/'chemistry'/name
+                for name in ('fingerprints.py', 'property_values.py')]
     inputs = [Path(cfg['config-path'])]
     inputs += [Path(cfg[key]) for key in ('parents','history','receptor','sidechain-library',
                'reference-smiles','reference-source-poses') if cfg.get(key)

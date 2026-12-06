@@ -1,5 +1,42 @@
 # Graft specification
 
+## Duplicate-reduction follow-up (2026-12-06)
+
+**Confirmed user request:** implement the six additional reviewed refactoring
+steps. This changes ownership and phase boundaries, not the approved scientific
+or scheduling protocol. Historical scheduling uncertainty remains unresolved.
+
+1. Fixed radius-2/2048 Morgan generators use `chemistry.fingerprints`; the
+   configurable CReM 2D fingerprint remains driven by its frozen settings.
+2. Package Amber pending publication delegates through `_job_record` to the
+   existing standalone Amber writer. Its bytes, suffix, exceptions and no-fsync
+   behavior remain distinct from the JobId `.tmp` writer and durable fsynced
+   native journals. Uploaded helpers acquire no new package dependency.
+3. Standalone `schrodinger_queries` owns JSON-line decoding and modern tree
+   evidence classification. The package guard and registered-remote queries
+   share it while explicitly retaining their different required-field policies,
+   messages, native options, environments, exceptions and cache lifetimes.
+   Frozen native MD/legacy helpers remain independent deployment boundaries.
+4. `chemistry.property_values` owns repeated scalar descriptor calculations and
+   Ro5 arithmetic. Molecule/H/map preparation, call order, field names/types,
+   rotatable-bond definitions, invalid-value handling and selection stay with
+   their original owners. CReM source fences include both new shared leaves.
+5. Glide submission/tail collection, MD Prime admission and Prime claim finishing
+   have explicit synchronous phase helpers. Parallel Glide result persistence,
+   frame/collection futures, failure drains, worker-owned SQLite and native
+   submission guards retain their original ordering and lifecycle.
+6. Seven inline native scientific scripts move to packaged byte-preserved
+   `_native_templates/*.py.txt` resources; output filenames/bytes stay exact.
+   The two long legacy workflow implementations move to `legacy_workflow` with
+   call-scoped core bindings; the core keeps the same public signatures and
+   callbacks. Supported legacy entry points are retained, not deleted.
+
+Keep claim-time transactional checks and result/identity verification at each
+trust boundary. Never infer external completion from process exit or cached
+output. Never rewrite frozen source hashes or reset live/uncertain work to adopt
+this source version. The immediately preceding source is retained under
+`tmp/refactor-duplicates-20261206/original` for original-version recovery.
+
 ## Six reviewed refactoring boundaries (2026-12-06)
 
 **Confirmed user request:** implement all six reviewed refactoring steps. The

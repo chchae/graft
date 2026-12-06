@@ -200,3 +200,17 @@ remain explicit technical debt. An unchanged Amber timeout test exposed an indep
 /proc existence/read race once; original/candidate diagnostic reproduction and successful
 rechecks are documented without changing its assertion. [T2–T9 reports](refactoring/T9_FINAL_REPORT.md) record the tested scope,
 held work, API/fingerprint evidence and follow-up constraints.
+
+
+## Duplicate-reduction boundaries (2026-12-06)
+
+Fixed Morgan creation and scalar RDKit properties have pure shared owners.
+Scientific source fences include these transitive chemistry dependencies.
+`schrodinger_queries` remains standalone and also supplies package JSON/tree
+interpretation, with the previous per-caller evidence policies retained.
+`_job_record` delegates Amber's distinct pending publication to its existing
+standalone writer; durable native writers stay at their deployment boundaries.
+Glide submission/tail, MD native admission and Prime claim finishing are phases
+inside their original worker modules. `_core` retains compatibility APIs for
+`legacy_workflow` and materializes identical native script resources through
+`native_scripts`; setuptools explicitly packages those resources.

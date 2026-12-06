@@ -1,0 +1,58 @@
+import csv
+import json
+import re
+import sys
+from pathlib import Path
+from schrodinger import structure
+
+if len(sys.argv) != 4:
+    print(
+        "Usage: split_ligprep.py "
+        "<ligprep.maegz> <reference_map.tsv> <output_root>"
+    )
+    sys.exit(1)
+
+ligprep_file = sys.argv[1]
+map_file = sys.argv[2]
+output_root = Path(sys.argv[3])
+pattern = re.compile(r"CMPID_(\d+)")
+
+compound_to_ref = {}
+with open(map_file, encoding="utf-8", newline="") as f:
+    reader = csv.DictReader(f, delimiter="\t")
+    for row in reader:
+        compound_to_ref[int(row["id"])] = int(row["reference_id"])
+
+writers = {}
+counts = {}
+
+try:
+    for st in structure.StructureReader(ligprep_file):
+        title = st.title or ""
+        match = pattern.search(title)
+        if match is None:
+            continue
+
+        compound_id = int(match.group(1))
+        reference_id = compound_to_ref.get(compound_id)
+        if reference_id is None:
+            continue
+
+        if reference_id not in writers:
+            group_dir = output_root / f"ref_{reference_id}"
+            group_dir.mkdir(parents=True, exist_ok=True)
+            outfile = group_dir / "ligprep_group.maegz"
+            writers[reference_id] = structure.StructureWriter(str(outfile))
+            counts[reference_id] = 0
+
+        writers[reference_id].append(st)
+        counts[reference_id] += 1
+finally:
+    for writer in writers.values():
+        writer.close()
+
+for reference_id in sorted(counts):
+    print(reference_id, counts[reference_id])
+pending = output_root / 'ligprep_counts.json.tmp'
+pending.write_text(json.dumps(counts))
+pending.replace(output_root / 'ligprep_counts.json')

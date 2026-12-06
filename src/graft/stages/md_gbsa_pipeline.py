@@ -40,6 +40,33 @@ def coalescing_due(ready_since, now, preparing):
         now-min(ready_since.values())>=_BATCH_MAX_SECONDS or
         (not preparing and now-max(ready_since.values())>=_BATCH_QUIET_SECONDS))
 
+class _OtherPrimeWork(Exception):
+    """Stop this poll without accepting or submitting a result."""
+
+
+def poll_prime(args, settings, key, token, cid, replica, root, archive):
+    if token != 'new' and identified_parent(settings,key,token):
+        # The remote adapter enforces an identified journal
+        # at the actual native call. No submission is possible,
+        # so unrelated GPU/global admission queries are avoided.
+        result = local.poll(settings, cid, replica, root, archive,
+            prepared=True, collect=False, allow_submit=False, existing=True)
+    else:
+        result = None
+    if result is None:
+        with guard.submission_guard(args.schrodinger, 'prime_gbsa', md_controller=True):
+            jobs = guard.active_jobs(args.schrodinger)
+            if any(guard.job_kind(j) == 'prime_gbsa' and not j.get('graft_md_remote')
+                   for j in jobs):
+                print('MD-GBSA waiting for other Prime work.')
+                raise _OtherPrimeWork
+            result = local.poll(settings, cid, replica, root, archive,
+                prepared=True, collect=False,
+                allow_submit=not any(guard.job_kind(j) == 'prime_gbsa' and
+                    not j.get('graft_md_local_compute') for j in jobs))
+    return result
+
+
 def run(args, iteration, settings, tasks, progress, status_file, directory,
         resolved, progress_lock, admission_errors):
     """Keep scientific I/O off the single SQLite/submission owner.
@@ -160,25 +187,9 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
                     key, token = candidate
                     cid, replica, root = remaining[key]
                     try:
-                        if token != 'new' and identified_parent(settings,key,token):
-                            # The remote adapter enforces an identified journal
-                            # at the actual native call. No submission is possible,
-                            # so unrelated GPU/global admission queries are avoided.
-                            result = local.poll(settings, cid, replica, root, archive,
-                                prepared=True, collect=False, allow_submit=False, existing=True)
-                        else:
-                            result = None
-                        if result is None:
-                            with guard.submission_guard(args.schrodinger, 'prime_gbsa', md_controller=True):
-                                jobs = guard.active_jobs(args.schrodinger)
-                                if any(guard.job_kind(j) == 'prime_gbsa' and not j.get('graft_md_remote')
-                                       for j in jobs):
-                                    print('MD-GBSA waiting for other Prime work.')
-                                    return
-                                result = local.poll(settings, cid, replica, root, archive,
-                                    prepared=True, collect=False,
-                                    allow_submit=not any(guard.job_kind(j) == 'prime_gbsa' and
-                                        not j.get('graft_md_local_compute') for j in jobs))
+                        result = poll_prime(args, settings, key, token, cid, replica, root, archive)
+                    except _OtherPrimeWork:
+                        return
                     except guard.SubmissionBlocked as exc:
                         print(str(exc))
                         return

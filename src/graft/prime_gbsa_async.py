@@ -1,4 +1,5 @@
 """Persist Prime submissions so stage workers can exit while jobs run."""
+from graft.schrodinger_queries import decode_job_rows
 import json
 import hashlib
 import re
@@ -115,7 +116,7 @@ def _job_details(record, directory):
     jsc = Path(record["command"][0]).parent / "jsc"
     result = subprocess.run([str(jsc), "info", "--json", record["job_id"]],
                             cwd=directory, check=True, capture_output=True, text=True)
-    jobs = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+    jobs = decode_job_rows(result.stdout)
     return jobs
 
 

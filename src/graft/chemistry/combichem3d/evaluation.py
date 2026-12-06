@@ -1,4 +1,6 @@
 """Output-only property filters, separate from optional intermediate pruning."""
+from graft.chemistry import property_values as properties
+from graft.chemistry.fingerprints import create_morgan_generator
 import math
 from rdkit import Chem, DataStructs
 from rdkit.Chem import Crippen, Descriptors, Lipinski, QED, rdFingerprintGenerator, rdMolDescriptors
@@ -6,7 +8,7 @@ from rdkit.Chem import Crippen, Descriptors, Lipinski, QED, rdFingerprintGenerat
 
 class Evaluator:
     def __init__(self, reference_path, filters, *, excluded_smiles=()):
-        self.generator = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+        self.generator = create_morgan_generator()
         self.references = []
         self.filters = filters
         self.excluded_smiles = set(excluded_smiles)
@@ -24,9 +26,9 @@ class Evaluator:
     def evaluate(self, mol):
         mol = Chem.RemoveHs(Chem.Mol(mol))
         fp = self.generator.GetFingerprint(mol)
-        values = dict(mw=float(Descriptors.MolWt(mol)), clogp=float(Crippen.MolLogP(mol)),
-                      tpsa=float(rdMolDescriptors.CalcTPSA(mol)), qed=float(QED.qed(mol)),
-                      hbd=int(Lipinski.NumHDonors(mol)), hba=int(Lipinski.NumHAcceptors(mol)),
+        values = dict(mw=properties.molecular_weight(mol), clogp=properties.clogp(mol),
+                      tpsa=properties.tpsa(mol), qed=properties.qed(mol),
+                      hbd=properties.hydrogen_donors(mol), hba=properties.hydrogen_acceptors(mol),
                       rotatable_bonds=int(Lipinski.NumRotatableBonds(mol)), heavy_atoms=mol.GetNumHeavyAtoms(),
                       similarity=float(max(DataStructs.BulkTanimotoSimilarity(fp, self.references))))
         if not all(math.isfinite(x) for x in values.values()):

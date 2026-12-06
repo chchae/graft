@@ -1,4 +1,5 @@
 """Serialize submissions and fence live Glide/Prime jobs using JobServer."""
+from graft.schrodinger_queries import decode_job_rows, job_tree_problem
 import fcntl
 import json
 import re
@@ -63,10 +64,10 @@ def job_details(suite, job_id, directory=None):
         result = subprocess.run([str(Path(suite) / 'jsc'), 'info', '--json', '--tree', job_id],
                                 cwd=directory, check=True, capture_output=True, text=True, timeout=30,
                                 env=schrodinger_environment())
-        rows = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        rows = decode_job_rows(result.stdout)
     except (subprocess.SubprocessError, OSError, ValueError) as exc:
         raise JobStatusUnavailable(f'JobServer query for {job_id} unavailable: {native_error_message(exc)}') from exc
-    if not all(isinstance(row,dict) for row in rows) or not any(row.get('jobId') == job_id for row in rows):
+    if job_tree_problem(rows, job_id):
         raise JobStatusUnavailable(f'JobServer returned no valid parent {job_id}')
     return rows
 

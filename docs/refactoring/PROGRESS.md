@@ -1,5 +1,45 @@
 # T1–T9 current progress
 
+## 2026-12-06 duplicate-reduction follow-up — applied
+
+The six approved steps share fixed Morgan construction, Amber pending-record
+publication, JSON/native tree interpretation, scalar descriptors/Ro5, stage
+phase boundaries and preserved native-script/legacy workflow implementations.
+The package guard and registered-remote tree validators retain their distinct
+field requirements; standalone frozen scientific helpers retain independent
+source/deployment boundaries. No terminal state, native CLI option, scientific
+protocol or error/cleanup policy was strengthened or weakened.
+
+`_core.py` shrinks from **2,592 to 1,698 lines**. All 88 core API signatures and
+decorators, eight generated helpers (including seven packaged script resources)
+and six CLI help entries are identical. Both moved legacy bodies normalize
+identically. Inlining the extracted Glide, MD and Prime phases reconstructs the
+complete original stage function AST, including failure drains and early exits.
+The immediately prior runtime's source signature restores exactly at the same
+path. Native script resources are explicitly included in wheel package data.
+
+Final installed suite: **3,463 passed / 8 skipped / zero failures**, 136.88 s,
+362 warnings (43 additional cases versus the prior baseline). Candidate full
+verification passed before the final ten native-byte and source-fence cases.
+Compileall, package/CLI imports, source integrity and whitespace checks pass. All 149 Python
+modules and seven resources match the built wheel; isolated imports, descriptor
+calculation and eight native-script materializations pass from that wheel.
+Eight golden chemical cases preserve full descriptors, types, evaluation and
+configurable fingerprint bytes for stereochemistry, charge, isotope, atom maps
+and explicit hydrogen. CReM source guards now include the shared chemistry leaves.
+
+Backups, normalized AST/API audits, wheel, hashes and logs are under
+`tmp/refactor-duplicates-20261206/`; the immediately prior committed source is
+`e972a2b`. Preserve that prior runtime for unfinished source-guarded runs. Do not
+reset saved jobs/claims or modify fingerprints to bypass original-version
+recovery. The restore utility's default/--check is read-only; --restore is only
+for a stopped controller and refuses later source edits.
+
+The existing agy agent remains quota-limited, so Codex performed this follow-up
+verification without claiming agy approval. No production DB, output, TOML,
+submitted job or native helper in a saved run was modified. Tests and local toy
+calculations do not establish production scientific accuracy or throughput.
+
 ## 2026-12-06 six-step ownership refactoring — applied
 
 All six user-approved steps are implemented in the working tree:

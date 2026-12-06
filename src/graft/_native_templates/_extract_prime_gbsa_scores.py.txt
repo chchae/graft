@@ -1,0 +1,115 @@
+import csv
+import re
+import sys
+from pathlib import Path
+from schrodinger import structure
+
+if len(sys.argv) != 3:
+    raise SystemExit(
+        "Usage: _extract_prime_gbsa_scores.py "
+        "<prime_gbsa-out.maegz> <scores.tsv>"
+    )
+
+input_file = Path(sys.argv[1])
+output_file = Path(sys.argv[2])
+
+pattern = re.compile(
+    r"CMPID_(\d+)"
+)
+
+scores = {}
+
+for st in structure.StructureReader(
+    str(input_file)
+):
+    match = pattern.search(
+        st.title or ""
+    )
+
+    if not match:
+        continue
+
+    compound_id = int(
+        match.group(1)
+    )
+
+    score = None
+
+    preferred = [
+        "r_psp_MMGBSA_dG_Bind",
+        "r_psp_MMGBSA_dG_Bind(NS)",
+    ]
+
+    for key in preferred:
+        if key in st.property:
+            try:
+                score = float(
+                    st.property[key]
+                )
+                break
+            except Exception:
+                pass
+
+    if score is None:
+        for key, value in st.property.items():
+            normalized = key.lower().replace(
+                " ",
+                "_",
+            )
+
+            if (
+                "mmgbsa" in normalized
+                and "dg_bind" in normalized
+                and "(ns)" not in normalized
+            ):
+                try:
+                    score = float(
+                        value
+                    )
+                    break
+                except Exception:
+                    pass
+
+    if score is None:
+        continue
+
+    previous = scores.get(
+        compound_id
+    )
+
+    if (
+        previous is None
+        or score < previous
+    ):
+        scores[compound_id] = score
+
+with output_file.open(
+    "w",
+    encoding="utf-8",
+    newline="",
+) as f:
+    writer = csv.writer(
+        f,
+        delimiter="\t",
+    )
+
+    writer.writerow(
+        [
+            "id",
+            "prime_gbsa_score",
+        ]
+    )
+
+    for compound_id in sorted(
+        scores
+    ):
+        writer.writerow(
+            [
+                compound_id,
+                scores[compound_id],
+            ]
+        )
+
+print(
+    f"MMGBSA scores extracted: {len(scores)}"
+)

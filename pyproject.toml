@@ -34,3 +34,6 @@ typeCheckingMode = "strict"
 include = ["src", "tests"]
 pythonVersion = "3.11"
 
+
+[tool.setuptools.package-data]
+graft = ["_native_templates/*.py.txt"]

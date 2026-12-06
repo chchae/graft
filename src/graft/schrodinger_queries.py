@@ -15,6 +15,26 @@ TERMINAL = {'DONE', 'FAILED', 'STOPPED', 'CANCELED'}
 LEGACY = r'[A-Za-z0-9_.-]+-[0-9]+-[0-9a-fA-F]{8}'
 
 
+def decode_job_rows(text):
+    """Decode nonblank native JSON lines; leave evidence policy to the caller."""
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def parent_present(rows, identity):
+    return any(row.get('jobId') == identity for row in rows)
+
+
+def job_tree_problem(rows, identity, *, require_fields=False):
+    """Classify incomplete modern tree evidence using the caller's old policy."""
+    if (require_fields and not rows) or not all(
+            isinstance(row, dict) and (not require_fields or
+                row.get('jobId') and row.get('status')) for row in rows):
+        return 'invalid'
+    if not parent_present(rows, identity):
+        return 'parent'
+    return None
+
+
 class LegacyJobRecordMissing(RuntimeError):
     """A saved native identity has lost its legacy DB record, not its ownership."""
 
@@ -70,10 +90,11 @@ class Query:
             return rows
         result = subprocess.run([str(Path(suite)/'jsc'), 'info', '--json', '--tree', identity],
                                 check=True, capture_output=True, text=True, timeout=30)
-        rows = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-        if not rows or not all(isinstance(r, dict) and r.get('jobId') and r.get('status') for r in rows):
+        rows = decode_job_rows(result.stdout)
+        problem = job_tree_problem(rows, identity, require_fields=True)
+        if problem == 'invalid':
             raise RuntimeError('Invalid native job tree')
-        if not any(r['jobId'] == identity for r in rows):
+        if problem == 'parent':
             raise RuntimeError('Native parent missing from complete tree')
         return rows
 

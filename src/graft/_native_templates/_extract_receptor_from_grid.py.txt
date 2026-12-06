@@ -1,0 +1,76 @@
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+from schrodinger import structure
+
+if len(sys.argv) != 3:
+    raise SystemExit(
+        "Usage: _extract_receptor_from_grid.py <grid.zip> <receptor.maegz>"
+    )
+
+grid_file = Path(sys.argv[1]).resolve()
+output_file = Path(sys.argv[2]).resolve()
+
+best = None
+best_atoms = -1
+
+with tempfile.TemporaryDirectory(
+    prefix="prime_gbsa_grid_"
+) as tmp:
+    tmpdir = Path(tmp)
+
+    with zipfile.ZipFile(
+        grid_file,
+        "r",
+    ) as zf:
+        zf.extractall(
+            tmpdir
+        )
+
+    candidates = []
+
+    for path in tmpdir.rglob("*"):
+        name = path.name.lower()
+
+        if (
+            name.endswith(".mae")
+            or name.endswith(".maegz")
+            or name.endswith(".mae.gz")
+        ):
+            candidates.append(
+                path
+            )
+
+    for path in candidates:
+        try:
+            for st in structure.StructureReader(
+                str(path)
+            ):
+                natoms = st.atom_total
+
+                if natoms > best_atoms:
+                    best = st.copy()
+                    best_atoms = natoms
+        except Exception:
+            continue
+
+if best is None:
+    raise SystemExit(
+        "Unable to find a readable receptor Maestro structure "
+        "inside the Glide grid archive."
+    )
+
+writer = structure.StructureWriter(
+    str(output_file)
+)
+
+writer.append(
+    best
+)
+
+writer.close()
+
+print(
+    f"Extracted receptor with {best_atoms} atoms: {output_file}"
+)

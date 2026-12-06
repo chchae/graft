@@ -1,4 +1,5 @@
 """Score-gated chemical diversity for already ranked original molecules."""
+from graft.chemistry.fingerprints import create_morgan_generator
 from rdkit import Chem
 from rdkit.Chem import rdFingerprintGenerator
 from rdkit.SimDivFilters import rdSimDivPickers
@@ -22,7 +23,7 @@ def score_diverse_ids(ranked, count, *, diversify_below_twice=False):
     pool = ranked if len(ranked) < 2 * count else ranked[:(len(ranked) + 1) // 2]
     if len(pool) == count:
         return [cid for cid, _ in pool]
-    generator = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+    generator = create_morgan_generator()
     fingerprints = []
     for cid, smiles in pool:
         mol = Chem.MolFromSmiles(smiles)

@@ -1,4 +1,5 @@
 """Read-only chemical-space reports; no calculation, selection or workflow writes."""
+from graft.chemistry.fingerprints import create_morgan_generator
 import argparse
 from collections import Counter, defaultdict
 from contextlib import contextmanager
@@ -27,7 +28,7 @@ METRICS = {
 }
 MAP_LIMIT = 2000
 DIVERSITY_LIMIT = 200
-FP = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+FP = create_morgan_generator()
 
 
 def finite(value):

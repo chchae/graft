@@ -4,6 +4,7 @@ No workflow SQLite access. A claim-owning worker publishes results atomically.
 Global diversity uses a deterministic sample of accepted/in-flight candidates,
 not a quadratic distance matrix over the complete 500,000-molecule pool.
 """
+from graft.chemistry import property_values as properties
 from collections import deque
 import hashlib
 import math
@@ -69,8 +70,8 @@ def quality_chunk(smiles, seed, settings, deadline):
         if index%64==0:_check_deadline(deadline)
         mol=Chem.MolFromSmiles(value)
         mw,logp=Descriptors.MolWt(mol),Crippen.MolLogP(mol)
-        row=dict(ro5=sum((mw>500,logp>5,Lipinski.NumHDonors(mol)>5,Lipinski.NumHAcceptors(mol)>10)),
-                 qed=float(QED.qed(mol)),sa=float(calculate_sa_score_for_mol(mol)),
+        row=dict(ro5=properties.ro5_violations(mw,logp,Lipinski.NumHDonors(mol),Lipinski.NumHAcceptors(mol)),
+                 qed=properties.qed(mol),sa=float(calculate_sa_score_for_mol(mol)),
                  fingerprint=generator.GetFingerprint(mol).ToBinary(),
                  anchor_key=hashlib.sha256(f'{seed}:anchor:{value}'.encode()).hexdigest())
         if not all(math.isfinite(row[key]) for key in ('qed','sa')):

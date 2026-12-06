@@ -47,6 +47,8 @@ def _fingerprint(cfg, parents):
     frozen['crem-wal'] = growth.file_sha256(wal) if wal.exists() and wal.stat().st_size else None
     source = Path(growth.__file__).resolve().parents[1]/'chemistry/combichem3d'
     frozen['implementation'] = {p.name:growth.file_sha256(p) for p in sorted(source.glob('*.py'))}
+    for name in ('fingerprints.py', 'property_values.py'):
+        frozen['implementation']['chemistry/'+name] = growth.file_sha256(source.parent/name)
     for filename in ('crem_generate.py','crem_selection.py','combichem_3d.py','combichem_product.py','combichem_buffer.py'):
         frozen['implementation'][filename] = growth.file_sha256(Path(__file__).with_name(filename))
     if cfg.get('execution-backend')=='slurm':

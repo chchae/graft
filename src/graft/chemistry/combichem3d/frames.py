@@ -1,4 +1,5 @@
 """Frame extraction and pose references; reference ligands never seed growth."""
+from graft.chemistry.fingerprints import create_morgan_generator
 import copy
 import json
 import os
@@ -52,7 +53,7 @@ def trim_to_uids(mol, keep):
 class ReferencePoses:
     def __init__(self, filename, smarts):
         self.query,_=frame_query(smarts)
-        self.generator=rdFingerprintGenerator.GetMorganGenerator(radius=2,fpSize=2048)
+        self.generator=create_morgan_generator()
         self.records=[]
         self.match_counts={}
         for index,mol in enumerate(Chem.SDMolSupplier(str(filename),removeHs=False),1):

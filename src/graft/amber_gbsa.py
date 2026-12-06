@@ -14,9 +14,8 @@ from graft import _core as c, database
 
 
 def save(path, value):
-    pending = path.with_suffix(path.suffix + '.pending')
-    pending.write_text(json.dumps(value, indent=2) + '\n')
-    pending.replace(path)
+    from graft._job_record import save_pending_record
+    save_pending_record(path, value)
 
 
 def load_job(directory):

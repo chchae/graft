@@ -1,0 +1,34 @@
+{
+  "create_best_pose_merger": {
+    "filename": "_merge_best_poses.py",
+    "sha256": "a94f9e8b357b8e02c61222bb436f2a96845e66bf97c34cc60d0de0bf20eef574"
+  },
+  "create_core_atom_matcher": {
+    "filename": "_match_core_atoms.py",
+    "sha256": "86639e7cbe9d068f7f29042cb6c35a173cf23b4a6a5a2a3c530925b3936ffbf8"
+  },
+  "create_grid_receptor_extractor": {
+    "filename": "_extract_receptor_from_grid.py",
+    "sha256": "b2f5da88924c152c44b9d450c49c0281b89854a29ecd94e88c63bddaa861d013"
+  },
+  "create_ligprep_splitter": {
+    "filename": "_split_ligprep_by_reference.py",
+    "sha256": "988db6f90c812d0cc9b76a39e216f192dfd583873977ddd6af2acfbf86684334"
+  },
+  "create_prime_gbsa_pv_builder": {
+    "filename": "_build_prime_gbsa_pv.py",
+    "sha256": "7c98299d37eb3f3f5c97aa0201e23f7fc0a4238f6ed7d11a93c2c35b8cc1c5f1"
+  },
+  "create_prime_gbsa_score_extractor": {
+    "filename": "_extract_prime_gbsa_scores.py",
+    "sha256": "7c739a59b0f1ae6abcb2040f1fc6e08e1e8b2bcaa559ea537296021c203075b7"
+  },
+  "create_reference_extractor": {
+    "filename": "_extract_reference_pose.py",
+    "sha256": "2af349daf760d2cf7ff80931da803f0163d7771b82e749120dc0e95e4525e212"
+  },
+  "create_score_extractor": {
+    "filename": "_extract_glide_scores.py",
+    "sha256": "1a403683b816b9bb737ffa33009b5c41d7a2c6b8de00b2809c73e09a13c15b7d"
+  }
+}

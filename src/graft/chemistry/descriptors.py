@@ -1,4 +1,5 @@
 """RDKit properties of original reference and generated SMILES."""
+from graft.chemistry import property_values as properties
 from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
 import math
@@ -24,16 +25,16 @@ def calculate_rdkit_descriptors(smiles, sa_score=None):
     sa = calculate_sa_score_for_mol(mol) if sa_score is None else float(sa_score)
     if not math.isfinite(sa) or not 1 <= sa <= 10:
         raise ValueError(f'Invalid existing SA score: {sa}')
-    mw = float(Descriptors.MolWt(mol))
-    clogp = float(Crippen.MolLogP(mol))
-    tpsa = float(rdMolDescriptors.CalcTPSA(mol))
-    hbd = int(Lipinski.NumHDonors(mol))
-    hba = int(Lipinski.NumHAcceptors(mol))
+    mw = properties.molecular_weight(mol)
+    clogp = properties.clogp(mol)
+    tpsa = properties.tpsa(mol)
+    hbd = properties.hydrogen_donors(mol)
+    hba = properties.hydrogen_acceptors(mol)
     rotatable = int(rdMolDescriptors.CalcNumRotatableBonds(
         mol, rdMolDescriptors.NumRotatableBondsOptions.Strict))
     values = {
         'rdk_sa_score': sa,
-        'rdk_qed': float(QED.qed(mol)),
+        'rdk_qed': properties.qed(mol),
         'rdk_mw': mw,
         'rdk_clogp': clogp,
         'rdk_tpsa': tpsa,
@@ -44,7 +45,7 @@ def calculate_rdkit_descriptors(smiles, sa_score=None):
         'rdk_heavy_atoms': int(mol.GetNumHeavyAtoms()),
         'rdk_aromatic_rings': int(rdMolDescriptors.CalcNumAromaticRings(mol)),
         'rdk_fraction_csp3': float(rdMolDescriptors.CalcFractionCSP3(mol)),
-        'rdk_ro5_violations': sum((mw > 500, clogp > 5, hbd > 5, hba > 10)),
+        'rdk_ro5_violations': properties.ro5_violations(mw, clogp, hbd, hba),
         'rdk_veber_pass': int(rotatable <= 10 and tpsa <= 140),
         # Counts of matching catalog entries, not occurrences/atoms or booleans.
         'rdk_pains_alerts': len(_catalog('PAINS').GetMatches(mol)),

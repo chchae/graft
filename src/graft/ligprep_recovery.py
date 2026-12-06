@@ -1,4 +1,5 @@
 """Durable LigPrep submission identity for crash/restart recovery."""
+from graft.schrodinger_queries import decode_job_rows
 import json
 import re
 import subprocess
@@ -84,7 +85,7 @@ def run_or_recover(command, directory, compound_ids, output):
         jsc = Path(record['command'][0]).parent / 'jsc'
         result = subprocess.run([str(jsc), 'info', '--json', record['job_id']],
                                 cwd=directory, check=True, capture_output=True, text=True)
-        jobs = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        jobs = decode_job_rows(result.stdout)
         parent = next(job for job in jobs if job['jobId'] == record['job_id'])
         status = parent['status']
         elapsed = job_elapsed(parent)

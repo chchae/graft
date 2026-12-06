@@ -24,6 +24,24 @@ def eligible_iteration(args):
     return None
 
 
+def _finish_claims(args, iteration, pending, updated):
+    from graft import database as _database_queries
+    # IDs that were selected but produced no GBSA score become retryable docked compounds.
+    with c.open_sqlite(args.db_path) as conn:
+        missing = [
+            row[0] for row in _database_queries._legacy_prime_retryable_claim_ids(conn, [*pending, State.PRIME_GBSA_RUNNING], pending=pending)
+        ] if pending else []
+    if missing:
+        c.set_compound_state(
+            missing,
+            State.REFERENCE if iteration == 0 else State.DOCKED,
+            failed_stage="prime_gbsa",
+            failure_message="No prime_gbsa score returned; retryable",
+            db_path=args.db_path,
+        )
+    print(f"Iteration {iteration}: prime_gbsa DB scores updated={updated}")
+
+
 @timed_stage("PRIME_GBSA worker")
 def _run_stage(args, requested_iteration):
     from graft import database as _database_queries
@@ -157,20 +175,7 @@ def _run_stage(args, requested_iteration):
         report(f"Iteration {iteration}: prime_gbsa submitted/running; results will be recovered on a later worker run.")
         return
 
-    # IDs that were selected but produced no GBSA score become retryable docked compounds.
-    with c.open_sqlite(args.db_path) as conn:
-        missing = [
-            row[0] for row in _database_queries._legacy_prime_retryable_claim_ids(conn, [*pending, State.PRIME_GBSA_RUNNING], pending=pending)
-        ] if pending else []
-    if missing:
-        c.set_compound_state(
-            missing,
-            State.REFERENCE if iteration == 0 else State.DOCKED,
-            failed_stage="prime_gbsa",
-            failure_message="No prime_gbsa score returned; retryable",
-            db_path=args.db_path,
-        )
-    print(f"Iteration {iteration}: prime_gbsa DB scores updated={updated}")
+    _finish_claims(args, iteration, pending, updated)
 
 
 def main(argv=None):

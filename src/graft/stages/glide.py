@@ -650,6 +650,103 @@ def _recover_changed_ligprep_input(args, iteration, glide_root):
     print(f'Glide verified recovery: {terminal} groups resolved, {len(pending)} still pending; new submissions blocked.', flush=True)
 
 
+def _submit_reference_groups(iteration, args, glide_root, jobs, unsubmitted,
+                             reserved, score_extractor, merger):
+    from graft.stages import glide_license_retry
+    counts_file = glide_root / 'ligprep_counts.json'
+    structure_counts = json.loads(counts_file.read_text()) if counts_file.exists() else {}
+    counts = {job['reference_id']: structure_counts.get(str(job['reference_id']), job['input_count'])
+              for job, _ in unsubmitted}
+    resources = glide_group_resources(getattr(args, 'glide_host', getattr(args, 'host', '')),
+                                      getattr(args, 'glide_cpus', None), counts, reserved,
+                                      priority_order=database.uses_druglike_priority(args.db_path, iteration))
+    deferred = len(unsubmitted) - len(resources)
+    if deferred:
+        print(f'Glide: {deferred} reference groups waiting for the shared core budget.', flush=True)
+
+    selected = [(job, ligand) for job, ligand in unsubmitted if job['reference_id'] in resources]
+    molecules_per_job = iteration_batch_size(args.db_path, iteration) if selected else None
+    incoming, done, wake = Queue(), Event(), Event()
+    # Each thread opens its own SQLite connections. Only the collector writes
+    # result files/merged poses; the submitter owns new launch records until queued.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='glide-collector') as pool:
+        collector = pool.submit(copy_context().run, collect_during_submissions,
+                                iteration, args, jobs, incoming, done, wake,
+                                score_extractor, merger, glide_root)
+        try:
+            inputs = prepare_new_inputs(args, selected, glide_root)
+            submission_verified = False
+            for job, ligand_file in selected:
+                if collector.done():
+                    collector.result()  # Stop new launches after a collection failure.
+                refid = job['reference_id']
+                host = resources[refid]
+                options = glide_job_options(host, counts[refid], molecules_per_job=molecules_per_job)
+                njobs = options[options.index('-NJOBS') + 1] if '-NJOBS' in options else 'host default'
+                print(f"Glide reference {refid}: {counts[refid]} prepared ligands; "
+                      f'NJOBS={njobs}, HOST={host}; target ~{molecules_per_job} prepared structures/subjob.', flush=True)
+                started = time.monotonic()
+                try:
+                    if getattr(args, 'use_slurm', False) and not submission_verified:
+                        from graft.schrodinger_guard import verify_submission_host
+                        verify_submission_host(args.schrodinger, host)
+                        submission_verified = True
+                    submitted = c.submit_glide(
+                        args.schrodinger, inputs[refid], job['group_dir'], host,
+                        ligand_count=counts[refid], molecules_per_job=molecules_per_job,
+                        memory_mb=GLIDE_SLURM_MEMORY_MB if getattr(args, 'use_slurm', False) else None)
+                except SubmissionBlocked as exc:
+                    print(f'Iteration {iteration}: Glide submissions waiting: {exc}.')
+                    return
+                job.update(submitted)
+                mark_group(args.db_path, job['compounds'], "glide_running")
+                incoming.put(job)
+                wake.set()
+                elapsed = time.monotonic()-started
+                record_timing(job['group_dir'], 'submission', elapsed)
+                print(f'Glide timing: reference {refid} submission={elapsed:.2f}s.', flush=True)
+        finally:
+            done.set()
+            wake.set()
+            jobs, collected_during_submission = collector.result()
+
+    return jobs, collected_during_submission
+
+
+def _collect_reference_tail(iteration, args, glide_root, jobs,
+                            collected_during_submission, score_extractor, merger):
+    from graft.stages import glide_license_retry
+    total = len(jobs) + collected_during_submission
+    terminal = collected_during_submission
+    tail_started = None
+    start = time.monotonic()
+    pending = list(jobs)
+
+    while pending:
+        pending, finished = collect_finished_groups(iteration, args, pending, score_extractor, merger, glide_root)
+        terminal += finished
+        # The collector has returned ownership of pose publication to this
+        # thread. Backfill license retries now, even while originals remain.
+        glide_license_retry.run_tail(args, iteration, glide_root, merge_current_best, merger)
+        if not pending:
+            break
+
+        frac = terminal / total if total else 1.0
+        now = time.monotonic()
+        if tail_started is None and frac >= args.completion_fraction:
+            tail_started = now
+            progress(f"Tail phase started: {terminal}/{total} terminal, timeout={args.tail_timeout}s")
+        if tail_started is not None and now - tail_started >= args.tail_timeout:
+            print(f"Tail timeout reached; leaving {len(pending)} jobs running for a later 03-glide.py invocation.")
+            break
+        progress(f"Glide: {len(pending)} running, {terminal}/{total} terminal")
+        time.sleep(args.poll_interval)
+
+    merge_current_best(args, glide_root, merger)
+    glide_license_retry.inspect_downloaded(args, iteration, glide_root)
+    glide_license_retry.run_tail(args, iteration, glide_root, merge_current_best, merger)
+
+
 @timed_stage("Glide stage worker")
 def _run_stage(args, ns):
     args.poll_interval = ns.poll_interval
@@ -749,62 +846,11 @@ def _run_stage(args, ns):
                                     legacy_jobs=jobs, extractor=score_extractor,
                                     collect_legacy=collect_finished_groups)
 
-    counts_file = glide_root / 'ligprep_counts.json'
-    structure_counts = json.loads(counts_file.read_text()) if counts_file.exists() else {}
-    counts = {job['reference_id']: structure_counts.get(str(job['reference_id']), job['input_count'])
-              for job, _ in unsubmitted}
-    resources = glide_group_resources(getattr(args, 'glide_host', getattr(args, 'host', '')),
-                                      getattr(args, 'glide_cpus', None), counts, reserved,
-                                      priority_order=database.uses_druglike_priority(args.db_path, iteration))
-    deferred = len(unsubmitted) - len(resources)
-    if deferred:
-        print(f'Glide: {deferred} reference groups waiting for the shared core budget.', flush=True)
-
-    selected = [(job, ligand) for job, ligand in unsubmitted if job['reference_id'] in resources]
-    molecules_per_job = iteration_batch_size(args.db_path, iteration) if selected else None
-    incoming, done, wake = Queue(), Event(), Event()
-    # Each thread opens its own SQLite connections. Only the collector writes
-    # result files/merged poses; the submitter owns new launch records until queued.
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='glide-collector') as pool:
-        collector = pool.submit(copy_context().run, collect_during_submissions,
-                                iteration, args, jobs, incoming, done, wake,
-                                score_extractor, merger, glide_root)
-        try:
-            inputs = prepare_new_inputs(args, selected, glide_root)
-            submission_verified = False
-            for job, ligand_file in selected:
-                if collector.done():
-                    collector.result()  # Stop new launches after a collection failure.
-                refid = job['reference_id']
-                host = resources[refid]
-                options = glide_job_options(host, counts[refid], molecules_per_job=molecules_per_job)
-                njobs = options[options.index('-NJOBS') + 1] if '-NJOBS' in options else 'host default'
-                print(f"Glide reference {refid}: {counts[refid]} prepared ligands; "
-                      f'NJOBS={njobs}, HOST={host}; target ~{molecules_per_job} prepared structures/subjob.', flush=True)
-                started = time.monotonic()
-                try:
-                    if getattr(args, 'use_slurm', False) and not submission_verified:
-                        from graft.schrodinger_guard import verify_submission_host
-                        verify_submission_host(args.schrodinger, host)
-                        submission_verified = True
-                    submitted = c.submit_glide(
-                        args.schrodinger, inputs[refid], job['group_dir'], host,
-                        ligand_count=counts[refid], molecules_per_job=molecules_per_job,
-                        memory_mb=GLIDE_SLURM_MEMORY_MB if getattr(args, 'use_slurm', False) else None)
-                except SubmissionBlocked as exc:
-                    print(f'Iteration {iteration}: Glide submissions waiting: {exc}.')
-                    return
-                job.update(submitted)
-                mark_group(args.db_path, job['compounds'], "glide_running")
-                incoming.put(job)
-                wake.set()
-                elapsed = time.monotonic()-started
-                record_timing(job['group_dir'], 'submission', elapsed)
-                print(f'Glide timing: reference {refid} submission={elapsed:.2f}s.', flush=True)
-        finally:
-            done.set()
-            wake.set()
-            jobs, collected_during_submission = collector.result()
+    submitted = _submit_reference_groups(
+        iteration, args, glide_root, jobs, unsubmitted, reserved, score_extractor, merger)
+    if submitted is None:
+        return
+    jobs, collected_during_submission = submitted
 
     if not jobs:
         print("No running Glide jobs remain.")
@@ -812,35 +858,8 @@ def _run_stage(args, ns):
         glide_license_retry.run_tail(args, iteration, glide_root, merge_current_best, merger)
         return
 
-    total = len(jobs) + collected_during_submission
-    terminal = collected_during_submission
-    tail_started = None
-    start = time.monotonic()
-    pending = list(jobs)
-
-    while pending:
-        pending, finished = collect_finished_groups(iteration, args, pending, score_extractor, merger, glide_root)
-        terminal += finished
-        # The collector has returned ownership of pose publication to this
-        # thread. Backfill license retries now, even while originals remain.
-        glide_license_retry.run_tail(args, iteration, glide_root, merge_current_best, merger)
-        if not pending:
-            break
-
-        frac = terminal / total if total else 1.0
-        now = time.monotonic()
-        if tail_started is None and frac >= args.completion_fraction:
-            tail_started = now
-            progress(f"Tail phase started: {terminal}/{total} terminal, timeout={args.tail_timeout}s")
-        if tail_started is not None and now - tail_started >= args.tail_timeout:
-            print(f"Tail timeout reached; leaving {len(pending)} jobs running for a later 03-glide.py invocation.")
-            break
-        progress(f"Glide: {len(pending)} running, {terminal}/{total} terminal")
-        time.sleep(args.poll_interval)
-
-    merge_current_best(args, glide_root, merger)
-    glide_license_retry.inspect_downloaded(args, iteration, glide_root)
-    glide_license_retry.run_tail(args, iteration, glide_root, merge_current_best, merger)
+    _collect_reference_tail(iteration, args, glide_root, jobs,
+                            collected_during_submission, score_extractor, merger)
 
 
 def main(argv=None):
