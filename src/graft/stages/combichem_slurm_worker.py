@@ -10,7 +10,7 @@ from rdkit import Chem
 
 from graft import database
 from graft.chemistry.combichem3d.logging_utils import logger
-from graft.stages.combichem_buffer import ResultBuffer
+from graft.stages.combichem_buffer import ResultBuffer, ProbeBuffer
 from graft.stages.combichem_slurm import SlurmSearch, RemoteCalculationError
 
 
@@ -58,6 +58,15 @@ def worker_loop(db, cfg, iteration):
 
     def calculate(slot, job, row):
         try:
+            if job['kind']=='crem_site':
+                last=[None]
+                def checkpoint(value):
+                    last[0]=value
+                    events.put(('probe',slot,value))
+                report=clients[slot].crem_site(row,job['site'],deadline,checkpoint)
+                if report!=last[0]:checkpoint(report)
+                events.put(('site_result',slot,report))
+                return
             request = dict(kind='batch',molblock=row['molblock'],history=row['history'],plan=row['plan'],
                            cursor=int(job['cursor']),stop=int(job['stop']),deadline=deadline)
             next_ordinal = request['cursor']
@@ -96,10 +105,23 @@ def worker_loop(db, cfg, iteration):
             cycles.prepare_next_frame(db,iteration,cfg,context,deadline)
         elif job['kind'] in ('crem_pool','crem_select'):
             from graft.stages.crem_selection import run_job
-            run_job(db,cfg,job,deadline)
+            if job['kind']=='crem_pool':
+                # Every other owner releases idle native sessions while waiting
+                # at this DB barrier, so this phase can use the whole allocation.
+                for client in clients:client.close()
+                from graft.stages.combichem_slurm_planning import pool_chunks
+                with pool_chunks(cfg) as mapper:
+                    run_job(db,cfg,job,deadline,map_chunks=mapper)
+            else:
+                run_job(db,cfg,job,deadline)
         elif job['kind']=='plan':
             if cfg.get('generation-backend')=='crem':
-                from graft.chemistry.combichem3d.crem_growth import plan_parent
+                from graft.chemistry.combichem3d.crem_growth import plan_parent, candidate_sites
+                if cfg.get('crem-selection'):
+                    row=database.growth_parent(db,job['parent_pose'])
+                    parent=stage.restore_parent(row)
+                    database.growth_prepare_crem_sites(db,job['parent_pose'],candidate_sites(parent,row['history']))
+                    return
                 # Planning runs only after active batches drain. Spread its
                 # expensive CReM requests across the owner's assigned nodes.
                 client=clients[job['parent_pose'] % len(clients)]
@@ -126,7 +148,11 @@ def worker_loop(db, cfg, iteration):
                         if job is None:
                             exhausted = True
                             break
-                        if job['kind']=='wait':break
+                        if job['kind']=='wait':
+                            # Persistent idle connections otherwise occupy pure
+                            # node processes and starve global 2D pool requests.
+                            for slot in available:clients[slot].close()
+                            break
                         if job['kind']=='crem_select':
                             # Selection owns no calculator connection. Publish
                             # the next reserved batch while existing searches
@@ -140,7 +166,8 @@ def worker_loop(db, cfg, iteration):
                             break
                         slot = available.pop()
                         row = database.growth_parent(db,job['parent_pose'])
-                        buffer = ResultBuffer(db,job,cfg)
+                        buffer = (ProbeBuffer(db,job['parent_pose'],cfg,site=job['site'])
+                                  if job['kind']=='crem_site' else ResultBuffer(db,job,cfg))
                         buffer.__enter__()
                         executor.submit(calculate,slot,job,row)
                         active[slot] = job
@@ -152,10 +179,16 @@ def worker_loop(db, cfg, iteration):
                     kind,slot,value = events.get()
                     if kind=='product':
                         buffers[slot].append(value['_product'],value['report'],value['payload'])
+                    elif kind=='probe':
+                        buffers[slot].save(active[slot]['site'],value)
                     else:
                         buffer,job = buffers.pop(slot),active.pop(slot)
                         buffer.__exit__(None,None,None)
                         if kind=='done':database.growth_finish_batch(db,job)
+                        elif kind=='site_result':
+                            if value.get('budget_interrupted'):
+                                database.growth_request_stop(db,'time_limit')
+                            else:database.growth_finish_crem_site(db,job)
                         else:
                             failure = failure or value
                             database.growth_request_stop(db,'worker_error')
@@ -172,13 +205,17 @@ def worker_loop(db, cfg, iteration):
                     try:
                         if kind=='product':
                             buffers[slot].append(value['_product'],value['report'],value['payload'])
+                        elif kind=='probe':
+                            buffers[slot].save(active[slot]['site'],value)
                         else:
                             buffers[slot].__exit__(None,None,None)
                             if kind=='done':database.growth_finish_batch(db,active[slot])
+                            elif kind=='site_result' and not value.get('budget_interrupted'):
+                                database.growth_finish_crem_site(db,active[slot])
                     except Exception:
                         logger.exception('Result persistence failed while draining; durable journal retained')
                     finally:
-                        if kind!='product':del buffers[slot],active[slot]
+                        if kind not in ('product','probe'):del buffers[slot],active[slot]
                 raise
         if failure is not None:raise failure
     except BaseException:

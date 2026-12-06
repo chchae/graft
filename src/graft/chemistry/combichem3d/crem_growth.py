@@ -112,6 +112,45 @@ def site_candidates(parent, history, uid, cfg):
     return [choices[key] for key in sorted(choices)]
 
 
+def plan_site(parent, history, uid, saved, cfg, checker, deadline, *,
+              probe_fn=None, candidates_fn=None, checkpoint=lambda report: None,
+              should_stop=lambda: False, retry_log=None, parent_pose=None):
+    """Pure one-site calculation; caller journals checkpoints and owns claims."""
+    report = dict(saved) if saved is not None else None
+    if report is None or report.get('budget_interrupted'):
+        seed=int.from_bytes(hashlib.sha256(f'{cfg["seed"]}:probe:{history["lineage_id"]}:{uid}'.encode()).digest()[:4],'big')%2147483646
+        result=(probe_fn or methyl_probe)(parent,history,uid,checker,cfg,seed,deadline)
+        report={key:value for key,value in result.items() if key!='pose'}
+        report.update(root_attachment=root_for_site(history,uid),gates_enumeration=True,
+                      budget_interrupted=time.time()>=deadline)
+        checkpoint(report)
+    if report.get('budget_interrupted'):
+        return report
+    if report['status']==PoseVerdict.PASS and 'crem_candidates' not in report:
+        attempts=[]
+        try:
+            for radius in range(cfg['crem-radius'],0,-1):
+                if should_stop() or time.time()>=deadline:
+                    report.update(budget_interrupted=True,crem_radius_attempts=attempts)
+                    checkpoint(report)
+                    return report
+                candidates=(candidates_fn or site_candidates)(parent,history,uid,cfg | {'crem-radius':radius})
+                attempts.append(dict(radius=radius,candidate_count=len(candidates)))
+                if len(candidates)>100 or radius==1:
+                    report.update(crem_candidates=candidates,crem_radius=radius,
+                                  crem_radius_attempts=attempts,
+                                  crem_radius_policy='decrease_until_over_100_v1')
+                    break
+                message=('CReM parent_pose=%s site=%s radius=%s candidates=%s <=100; retrying radius=%s'
+                         % (parent_pose,uid,radius,len(candidates),radius-1))
+                (retry_log or logger.info)(message)
+        except (ValueError,RuntimeError,sqlite3.Error) as exc:
+            report.update(status=PoseVerdict.UNRESOLVED,reason=str(exc),failed_stage='crem_generation',
+                          crem_radius_attempts=attempts)
+        checkpoint(report)
+    return report
+
+
 def plan_parent(db, job, cfg, checker, deadline, *, probe_fn=None, candidates_fn=None):
     """Journal probe decisions before generation; commit them in bounded groups."""
     row=database.growth_parent(db,job['parent_pose'])
@@ -126,38 +165,14 @@ def plan_parent(db, job, cfg, checker, deadline, *, probe_fn=None, candidates_fn
         for uid in sites:
             if database.growth_should_stop(db) or time.time()>=deadline:
                 return
-            report=row['probes'].get(uid)
-            if report is None or report.get('budget_interrupted'):
-                seed=int.from_bytes(hashlib.sha256(f'{cfg["seed"]}:probe:{history["lineage_id"]}:{uid}'.encode()).digest()[:4],'big')%2147483646
-                result=(probe_fn or methyl_probe)(parent,history,uid,checker,cfg,seed,deadline)
-                report={key:value for key,value in result.items() if key!='pose'}
-                report.update(root_attachment=root_for_site(history,uid),gates_enumeration=True,
-                              budget_interrupted=time.time()>=deadline)
-                buffer.save(uid,report)
+            report=plan_site(parent,history,uid,row['probes'].get(uid),cfg,checker,deadline,
+                             probe_fn=probe_fn,candidates_fn=candidates_fn,
+                             checkpoint=lambda report: buffer.save(uid,report),
+                             should_stop=lambda: database.growth_should_stop(db),
+                             parent_pose=job['parent_pose'])
             if report.get('budget_interrupted'):
                 return
             if report['status']==PoseVerdict.PASS:
-                if 'crem_candidates' not in report:
-                    attempts=[]
-                    try:
-                        for radius in range(cfg['crem-radius'],0,-1):
-                            if database.growth_should_stop(db) or time.time()>=deadline:
-                                report.update(budget_interrupted=True,crem_radius_attempts=attempts)
-                                buffer.save(uid,report)
-                                return
-                            candidates=(candidates_fn or site_candidates)(parent,history,uid,cfg | {'crem-radius':radius})
-                            attempts.append(dict(radius=radius,candidate_count=len(candidates)))
-                            if len(candidates)>100 or radius==1:
-                                report.update(crem_candidates=candidates,crem_radius=radius,
-                                              crem_radius_attempts=attempts,
-                                              crem_radius_policy='decrease_until_over_100_v1')
-                                break
-                            logger.info('CReM parent_pose=%s site=%s radius=%s candidates=%s <=100; retrying radius=%s',
-                                        job['parent_pose'],uid,radius,len(candidates),radius-1)
-                    except (ValueError,RuntimeError,sqlite3.Error) as exc:
-                        report.update(status=PoseVerdict.UNRESOLVED,reason=str(exc),failed_stage='crem_generation',
-                                      crem_radius_attempts=attempts)
-                    buffer.save(uid,report)
                 operations.extend(report.get('crem_candidates',[]))
             reports.append((uid,report))
     plan=dict(kind='crem_single_addition',operations=operations,total=len(operations),

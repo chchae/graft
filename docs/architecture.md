@@ -1,5 +1,10 @@
 # Architecture
 
+2026-12-06 CReM parallel planning: SQLite owns per-site claims and atomic parent
+plan publication. Pure Slurm slots calculate sites and bounded 2D chunks; ordered
+admission and global selection stay with the stage claim owner. Idle calculator
+sessions are released at the pool barrier so all allocated slots remain usable.
+
 2026-12-05 completed ownership follow-up:
 
 - `database.py` is the stable SQL API facade. `_persistence/` owns foundation,

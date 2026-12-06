@@ -8,17 +8,16 @@ from graft.config import prime_gbsa_job_options, schrodinger_cpu_settings, schro
 from graft.config import glide_job_options, ligprep_job_options
 
 
-@pytest.mark.parametrize('count', [1, 99, 100, 101, 799, 800, 801, 5000, 10001])
+@pytest.mark.parametrize('count', [1, 99, 100, 101, 799, 800, 801, 5000, 10001, 50000])
 @pytest.mark.parametrize('host', ['slurm-cpu:1', 'slurm-cpu:8', 'slurm-cpu:384', 'a:4 b:8', 'slurm-cpu'])
-def test_ligprep_subjobs_cap_original_compounds_preserving_host_budget(count, host):
+def test_ligprep_queues_four_subjobs_per_explicit_slot_preserving_host_budget(count, host):
     options = ligprep_job_options(host, count)
     assert options[options.index('-HOST') + 1] == host
     njobs = int(options[options.index('-NJOBS') + 1])
     assert 1 <= njobs <= count
-    assert (count + njobs - 1) // njobs <= 100
     if ':' in host:
         slots = sum(int(entry.rsplit(':', 1)[1]) for entry in host.split())
-        assert njobs >= min(slots, count)
+        assert njobs == min(count, 4 * slots)
     else:
         assert njobs == (count + 99) // 100
     assert '-NSTRUCTS' not in options  # Native LigPrep rejects NJOBS + NSTRUCTS together.
@@ -32,11 +31,12 @@ def test_ligprep_rejects_invalid_compound_counts(count):
 
 @pytest.mark.parametrize('durable', [True, False])
 @pytest.mark.parametrize('host,cpus,expected_host,njobs', [
-    ('slurm-cpu:8', None, 'slurm-cpu:8', 50),
+    ('slurm-cpu:8', None, 'slurm-cpu:8', 32),
     ('slurm-cpu', None, 'slurm-cpu', 50),
-    ('slurm-cpu', 128, 'slurm-cpu:128', 128),
+    ('slurm-cpu', 128, 'slurm-cpu:128', 512),
+    ('slurm-cpu', 384, 'slurm-cpu:384', 1536),
 ])
-def test_actual_ligprep_command_caps_subjobs_for_all_submission_paths(
+def test_actual_ligprep_command_uses_four_jobs_per_core_for_all_submission_paths(
         tmp_path, monkeypatch, durable, host, cpus, expected_host, njobs):
     from graft import ligprep_recovery
     input_file = tmp_path/'input.smi'
@@ -136,7 +136,7 @@ def test_host_defaults_and_multiple_hosts():
         schrodinger_cpu_settings({"host": "a:4 b:8", "glide-cpus": 2})
 
 
-@pytest.mark.parametrize("cpus,host,njobs", [(None, "compute:128", "128"), (8, "compute:8", "8")])
+@pytest.mark.parametrize("cpus,host,njobs", [(None, "compute:128", "500"), (8, "compute:8", "32")])
 def test_ligprep_splits_jobs_preserving_scientific_options(monkeypatch, tmp_path, cpus, host, njobs):
     calls = []
     (tmp_path / 'input.smi').write_text(''.join(f'C\tCMPID_{i}\n' for i in range(500)))
@@ -187,14 +187,14 @@ def test_glide_splits_reference_groups_and_remains_asynchronous(monkeypatch, tmp
 
 def test_ligprep_native_slurm_command_keeps_scientific_defaults(monkeypatch,tmp_path):
     calls=[]
-    (tmp_path/'input.smi').write_text(''.join(f'C\tCMPID_{i}\n' for i in range(500)))
+    (tmp_path/'input.smi').write_text(''.join(f'C\tCMPID_{i}\n' for i in range(50000)))
     def run(command,cwd):
         calls.append(command)
         (cwd/'ligprep.maegz').write_text('prepared')
     monkeypatch.setattr(_core,'run_command',run)
-    _core.run_ligprep_once(Path('/suite'),tmp_path/'input.smi',tmp_path,'slurm-cpu',cpus=124)
+    _core.run_ligprep_once(Path('/suite'),tmp_path/'input.smi',tmp_path,'slurm-cpu',cpus=384)
     command=calls[0]
-    assert command[-5:]==['-HOST','slurm-cpu:124','-NJOBS','124','-WAIT']
+    assert command[-5:]==['-HOST','slurm-cpu:384','-NJOBS','1536','-WAIT']
     assert '-We,-ph,7.4,-pht,1.0,-ms,2' in command
     assert command[command.index('-s')+1]=='1'
     assert '-r' not in command

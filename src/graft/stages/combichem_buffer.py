@@ -1,5 +1,6 @@
 """Bounded worker result buffers with durable, idempotent restart journals."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import time
@@ -79,11 +80,12 @@ class ResultBuffer:
 
 class ProbeBuffer:
     """One claimed CReM parent's probe updates, durable before generation."""
-    def __init__(self, db, parent_pose, cfg):
+    def __init__(self, db, parent_pose, cfg, *, site=None):
         self.db, self.parent_pose = db, parent_pose
         self.limit = cfg.get('result-buffer-size', 64)
         self.interval = cfg.get('result-buffer-seconds', 5.)
-        self.path = Path(db).parent / 'result-buffer' / f'probe-{parent_pose}.jsonl'
+        suffix='-'+hashlib.sha256(site.encode()).hexdigest() if site is not None else ''
+        self.path = Path(db).parent / 'result-buffer' / f'probe-{parent_pose}{suffix}.jsonl'
         self.records = []
         self.started = time.monotonic()
 
@@ -130,7 +132,11 @@ def recover(db):
                 rows.append(json.loads(line))
         if rows:
             parent = rows[0]['parent_pose']
-            if path.name != f'probe-{parent}.jsonl' or any(r['parent_pose']!=parent for r in rows):
+            site=rows[0]['site']
+            site_name=f'probe-{parent}-'+hashlib.sha256(site.encode()).hexdigest()+'.jsonl'
+            valid_name=(path.name==f'probe-{parent}.jsonl' or
+                        path.name==site_name and all(r['site']==site for r in rows))
+            if not valid_name or any(r['parent_pose']!=parent for r in rows):
                 raise ValueError(f'Inconsistent probe journal: {path}')
             database.growth_save_probes(db, parent, [(r['site'], r['report']) for r in rows])
             logger.info('recovered probe buffer parent_pose=%s count=%s', parent, len(rows))

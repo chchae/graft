@@ -1749,3 +1749,15 @@ def _legacy_store_synthetic_result(cursor, params):
 def _legacy_iteration_molecule_rows(cursor, params):
     from graft._persistence import legacy_queries
     return legacy_queries._legacy_iteration_molecule_rows(cursor, params)
+
+
+@_growth_retry_locked
+def growth_prepare_crem_sites(path, parent_pose, sites):
+    from graft._persistence import growth_planning
+    return growth_planning.prepare(path,parent_pose,sites,api=_compatibility_api)
+
+
+@_growth_retry_locked
+def growth_finish_crem_site(path, job):
+    from graft._persistence import growth_planning
+    return growth_planning.finish(path,job,api=_compatibility_api)

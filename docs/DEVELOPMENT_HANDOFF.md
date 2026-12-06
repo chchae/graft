@@ -1,5 +1,45 @@
 # Graft Development Handoff
 
+## Parallel CReM sites and 2D pool follow-up (2026-12-06)
+
+The approved performance follow-up was verified in the isolated candidate
+`tmp/crem-parallel-20261206/candidate` and applied to the working tree. Final
+installed suite: 3,351 passed / eight skipped / zero failures. Parent site
+enumeration remains in the
+claim-owning stage process. `growth_planning` owns additive site schema, atomic
+claims and complete-parent publication behind `database.py`; `plan_site` owns
+one pure site's unchanged chemistry. `combichem_slurm_worker` multiplexes sites
+through all its assigned slots instead of blocking on a single parent. The
+site claim table is populated only by this Slurm path; ordinary local/SSH plans
+retain their previous behavior. Journals are named by parent plus SHA256(site),
+validated on recovery, and probe/candidate checkpoints remain restartable.
+
+`combichem_slurm_planning.pool_chunks` maps canonicalization and descriptor chunks
+across the entire existing allocation with at most one in-flight request per
+connection and a bounded ordered future window. Owners release idle calculator
+sessions while waiting at the DB barrier. This avoids holding the native worker
+processes needed by the global pool owner. Final admission/sorting/quotas and all
+workflow DB writes remain on the coordinator side. Pool publication remains one
+fenced transaction; partial pool computation is never published.
+
+Candidate baseline regression: 3,348 passed / eight skipped before the last three
+migration/parity cases were added. Latest focused suite: 17 new cases pass;
+73 planning/buffer/Slurm cases passed before the final native parity case. Full
+old/new pool rows match in 12 seed/target cases. Old/new parent plans and complete
+probe histories match with a real toy CReM library, including missing-radius
+errors and re-use of saved reports; parallel native plans also match serial.
+The native-loop tests use local sockets and deny workflow SQLite on calculators;
+they do not validate production affinity or multi-host throughput.
+
+The full original tree, before/after runtime manifest and restoration utility are
+under `tmp/crem-parallel-20261206/`. The restore utility's default/`--check` mode
+is read-only. Its `--restore` mode is for use after stopping the relevant
+controller; it refuses later source edits, restores original files and removes
+only this release's newly added source files. A same-path original/new/restored
+Slurm-signature test proves exact original identity recovery. Actual production
+restoration was not executed; no native allocation, production DB or saved hash
+was changed. Latest installed verification is recorded in refactoring/PROGRESS.
+
 ## Remaining reviewed refactoring completed (2026-12-05)
 
 The user's explicit continuation request extends the prior Prime/Glide delivery.

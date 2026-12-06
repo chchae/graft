@@ -76,7 +76,7 @@ synthetic-feasibility-enabled = false  # 명시적으로 비활성화; 생략하
 # aizynth-config = "/home1/astrazeneca/AiZynthFinder/policy_data/config.yml"
 
 # ── 5. LigPrep ───────────────────────────────────────────────────────
-ligprep-cpus = 128
+ligprep-cpus = 384                 # cpu1 + cpu2 전체; NJOBS = 4 × 384 = 1536
 # ligprep-ph = 7.4                 # 기본값
 # ligprep-pht = 1.0                # 기본값
 # ligprep-max-states = 2           # 기본값; Epik states

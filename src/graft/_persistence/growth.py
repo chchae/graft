@@ -158,6 +158,9 @@ def growth_start_session(path, cfg, *, _api):
         conn.execute('UPDATE combichem3d_pose SET input_state=? WHERE input_state=?', (_api.Growth.PENDING,_api.Growth.RUNNING))
         conn.execute('UPDATE combichem3d_pose SET plan_state=? WHERE plan_state=?', (_api.Growth.PENDING,_api.Growth.RUNNING))
         if 'combichem3d_crem_selection' in {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+            from graft._persistence.growth_planning import ensure_schema
+            ensure_schema(conn)
+            conn.execute("UPDATE combichem3d_crem_site SET state='pending',owner=NULL WHERE state='running'")
             # Previous owners are joined under the stage lock. Frozen pool,
             # selected ordinals, reservations and committed results survive.
             conn.execute("UPDATE combichem3d_crem_selection SET state=CASE WHEN state='building' "
@@ -193,6 +196,8 @@ def growth_request_stop(path, reason, *, _api):
 
 
 def _growth_crem_selection_schema(conn, *, _api):
+    from graft._persistence.growth_planning import ensure_schema
+    ensure_schema(conn)
     conn.execute('CREATE TABLE combichem3d_crem_selection ('
                  'id INTEGER PRIMARY KEY CHECK(id=1),state TEXT NOT NULL,owner INTEGER,token TEXT,report TEXT NOT NULL)')
     conn.execute("INSERT INTO combichem3d_crem_selection VALUES (1,'pending',NULL,NULL,'{}')")
@@ -220,6 +225,9 @@ def _growth_crem_claim(conn, iteration, batch_size, owner, settings, *, _api):
     if row:
         conn.execute('UPDATE combichem3d_pose SET plan_state=? WHERE id=?', (_api.Growth.RUNNING, row[0]))
         return dict(kind='plan', parent_pose=row[0])
+    from graft._persistence.growth_planning import claim
+    site=claim(conn,owner)
+    if site is not None:return site
     if conn.execute('SELECT 1 FROM combichem3d_pose WHERE generated=0 AND plan_state=?', (_api.Growth.RUNNING,)).fetchone():
         return dict(kind='wait')
     state = conn.execute('SELECT state FROM combichem3d_crem_selection WHERE id=1').fetchone()[0]

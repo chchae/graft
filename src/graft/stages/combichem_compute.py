@@ -51,6 +51,34 @@ def serve(incoming, outgoing):
     for line in incoming:
         request=json.loads(line)
         kind = request.get('kind')
+        if kind == 'crem_site':
+            from graft.chemistry.combichem3d.crem_growth import plan_site
+            parent=Chem.MolFromMolBlock(request['molblock'],removeHs=False)
+            if parent is None:raise ValueError('Invalid CReM site parent')
+            parent=provenance.restore(parent,request['history'])
+            def checkpoint(report):
+                print(json.dumps({'_checkpoint':report}),file=outgoing,flush=True)
+            def retry_log(message):
+                print(json.dumps({'_log':message,'level':logging.INFO}),file=outgoing,flush=True)
+            result=plan_site(parent,request['history'],request['uid'],request['saved'],cfg,checker,
+                             request['deadline'],checkpoint=checkpoint,retry_log=retry_log,
+                             parent_pose=request['parent_pose'])
+            print(json.dumps({'site':request['uid'],'report':result}),file=outgoing,flush=True)
+            continue
+        if kind == 'crem_pool_chunk':
+            from graft.chemistry.combichem3d.crem_selection import canonical_chunk,quality_chunk
+            try:
+                if request['phase']=='canonical':
+                    result=canonical_chunk(request['smiles'],request['deadline'])
+                elif request['phase']=='quality':
+                    result=quality_chunk(request['smiles'],request['seed'],request['settings'],request['deadline'])
+                    result=[dict(row,fingerprint=row['fingerprint'].hex()) for row in result]
+                else:raise ValueError('Unknown CReM pool chunk phase')
+                response=dict(values=result)
+            except (TimeoutError,ValueError,RuntimeError) as exc:
+                response=dict(pool_error=str(exc),timeout=isinstance(exc,TimeoutError))
+            print(json.dumps(response),file=outgoing,flush=True)
+            continue
         if kind == 'crem_candidates':
             from graft.chemistry.combichem3d.crem_growth import site_candidates
             try:

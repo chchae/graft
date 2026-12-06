@@ -1,5 +1,66 @@
 # T1–T9 current progress
 
+## 2026-12-06 publication: CReM parallelism and LigPrep CPU budget
+
+Final combined source/test verification: **3,358 passed / 8 skipped / zero
+failures** (132.75 s; 361 warnings). Compileall, package/CLI imports and staged
+whitespace checks pass. This includes the parallel site/2D-pool implementation,
+its durable recovery tests, and four LigPrep subjobs per explicit CPU slot
+(capped by input count). The EGFR example publishes only `ligprep-cpus = 384`,
+producing `-HOST slurm-cpu:384 -NJOBS 1536` for 50,000 inputs. Other pre-existing
+example changes, AGENTS edits, input deletions, production DB/output/jobs and
+local diagnostic/backup artifacts are excluded. Earlier wheel/source-signature
+audits describe their CReM implementation snapshot; this final suite also covers
+the subsequent LigPrep scheduling update. No production job was canceled,
+resubmitted or reset to publish the source.
+
+## 2026-12-06 parallel CReM sites and 2D pools — applied
+
+The approved performance change is applied to the working tree. Existing
+16 local claim owners now multiplex SQLite-claimed site tasks through their
+assigned native slots; a parent's sites no longer execute as one serial planning
+call. Site tasks from all parents can fill the 384-slot allocation when enough
+independent work exists. Probe seeds, site/radius ordering within each site,
+CReM options and chemistry remain unchanged. Each site has its own fsynced
+journal. Native calculators perform no workflow SQL.
+
+Global 2D canonicalization and quality/fingerprint calculations use bounded
+64-molecule chunks on the existing allocation. Idle owners release calculator
+sessions at the pool barrier, allowing the pool owner to use all allocated slots.
+Replies are consumed in the original input order; parent-balanced admission,
+duplicate/operation ownership, identities, descriptor values, fingerprint bytes,
+anchor keys and downstream diversity policy remain unchanged. Ordinary local/
+SSH planning retains its sequential compatibility behavior.
+
+Final installed verification: **3,351 passed / 8 skipped / zero failures**
+(137.36 s; 361 warnings, including the existing Python fork deprecations).
+Seventeen new cases cover concurrent claims, reverse completion order, site
+journal isolation/replay, transport/storage/deadline recovery, additive migration,
+zero-site parents, ordered bounded maps, workflow-DB-free native calculations,
+serial/native plan-and-probe equality and two-owner pool-session handoff.
+Compileall, package/CLI imports and whitespace checks pass. All 138 runtime
+Python files match the final wheel, which passes isolated import/canonicalization
+smoke checks. All 127 untouched original runtime modules remain byte-identical.
+
+Additional before/after audits compare complete candidate rows in 12 seed/target
+cases and complete parent plans/probe histories with a real toy CReM library,
+including saved-report reuse and missing-radius errors. The candidate's earlier
+full suite passed 3,348 cases before the final three migration/parity cases were
+added. Local socket/tiny-chemistry tests do not establish production throughput,
+affinity or continuous full-core occupancy. Actual speedup needs measurement in
+a new generation run; the already-running iteration 9 was not restarted.
+
+Original source, candidate, final wheel, hashes, equivalence reports and installed
+full-suite log are under `tmp/crem-parallel-20261206/`. The restoration tool
+`python tmp/crem-parallel-20261206/restore-runtime.py --check` is read-only.
+After stopping the relevant controller, `--restore` restores the preserved
+original runtime and removes only this release's new source files, refusing later
+source edits. A same-path probe proves old/new signatures differ and restoration
+recovers the exact original signature. No production restoration, DB/job/claim/
+output mutation or saved-fingerprint rewrite was performed by this development
+work. The source change applies to new generation jobs; retain the original
+runtime for original-version unfinished-run recovery.
+
 ## 2026-12-05 Git publication verification
 
 The publication includes the completed ownership refactoring and its regression

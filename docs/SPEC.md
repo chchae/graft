@@ -1,5 +1,51 @@
 # Graft specification
 
+## LigPrep full CPU budget and four subjobs per core (2026-12-06)
+
+**Confirmed user request:** use all 384 CPU-partition cores for this EGFR
+project's new LigPrep jobs and queue four subjobs per core. Its `ligprep-cpus`
+is 384, producing `-HOST slurm-cpu:384 -NJOBS 1536` for 50,000 input compounds.
+The shared LigPrep option builder uses `min(compound_count, 4 * explicit_slots)`;
+explicit CPU overrides remain authoritative and multi-host explicit slots are
+summed. Small inputs never request more subjobs than original compounds. Bare
+hosts with no CPU/slot budget retain their prior vendor concurrency and counted
+splitting rather than guessing capacity. This supersedes the previous maximum
+100-inputs-per-subjob policy when an explicit slot budget is known.
+
+Concurrency and splitting change only. Keep pH 7.4, tolerance 1.0, Epik states 2,
+stereoisomers 1, CMPID identity and the prohibition on `-r 1`. Saved LigPrep jobs
+recover using their original commands and JobIds; do not cancel or resubmit
+live/uncertain jobs to adopt the new budget. No additional sbatch wrapper or
+Glide resource-policy change is introduced.
+
+## Parallel CReM planning and 2D pool computation (2026-12-06)
+
+**Confirmed user request:** distribute per-parent site planning and 2D candidate
+validation/descriptors across the existing Slurm calculator slots. Parent setup
+creates ordered site tasks; SQLite atomically claims each site independently.
+Native calculators run the unchanged methyl probe and radius-decrease policy,
+with the same seeds, `grow_mol(..., ncores=1)`, chemistry checks and deadlines.
+Only claim owners persist fsynced site-specific probe journals and finish claims.
+A parent's plan is published only when every site is durably finished, in its
+original site order. All parents still finish before the global 2D pool begins.
+
+Pure canonicalization and quality/fingerprint calculations run in bounded
+64-molecule native chunks. The owner consumes replies in frozen input order,
+retaining original canonical identity, first operation/duplicate owner, balanced
+round-robin admission, quality values, Morgan settings, anchors and diversity
+policy. Idle owners release native sessions at the pool barrier so the pool
+owner can use the whole existing allocation, without additional Slurm jobs.
+Native calculators never open workflow SQLite databases. Retry/transport errors
+retain claims and durable results rather than becoming scientific failures.
+
+Additive site-task schema migration and abandoned-claim rearming occur under the
+existing exclusive stage-lock lifecycle; completed probes/plans/pools/results
+survive. Existing local/SSH planning keeps its sequential compatibility path.
+Source fingerprints change: preserve the original runtime for old-run recovery,
+never rewrite saved hashes or reset live/uncertain native jobs to adopt this
+implementation. Speedup and full 384-core occupancy during every planning phase
+are not established by local tests; workload size, ordering and tail work matter.
+
 ## Glide docking minimization iteration cap (2026-12-05)
 
 **Confirmed user request:** include `MAX_ITERATIONS 50` in newly generated Glide

@@ -854,9 +854,16 @@ def glide_job_options(host: str, ligand_count: int, cpus: int | None = None,
 
 
 def ligprep_job_options(host: str, compound_count: int, cpus: int | None = None) -> list[str]:
-    """Keep concurrency slots, with at most 100 original inputs per subjob."""
+    """Queue four subjobs per explicit host slot, capped by original inputs."""
     if isinstance(compound_count, bool) or not isinstance(compound_count, int) or compound_count < 1:
         raise ValueError('LigPrep compound_count must be a positive integer')
+    options = schrodinger_job_options(host, cpus)
+    slots = [entry.rpartition(':')[2] for entry in options[1].split()]
+    if slots and all(value.isdigit() and int(value) > 0 for value in slots):
+        jobs = min(compound_count, 4 * sum(int(value) for value in slots))
+        return [*options, '-NJOBS', str(jobs)]
+    # A bare host has no explicit CPU budget; retain its vendor concurrency
+    # and existing counted-input splitting rather than guessing its resources.
     return _capped_structure_job_options(host, compound_count, cpus)
 
 

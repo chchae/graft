@@ -248,6 +248,37 @@ class SlurmSearch(RemoteSearch):
             result['pose'] = provenance.restore(pose,dict(history,pose_coordinates=result.pop('coordinates')))
         return result
 
+    def crem_site(self, row, uid, deadline, checkpoint):
+        result=self.exchange(dict(kind='crem_site',molblock=row['molblock'],history=row['history'],
+                                  uid=uid,saved=row['probes'].get(uid),parent_pose=row['id'],deadline=deadline),
+                             checkpoint=checkpoint)
+        if (not isinstance(result,dict) or set(result)!={'site','report'} or result['site']!=uid
+                or not isinstance(result['report'],dict) or 'status' not in result['report']):
+            raise RemoteCalculationError('Invalid CReM site result; claim retained')
+        return result['report']
+
+    def crem_pool_chunk(self, phase, smiles, seed, settings, deadline):
+        result=self.exchange(dict(kind='crem_pool_chunk',phase=phase,smiles=smiles,seed=seed,
+                                  settings=settings,deadline=deadline))
+        if isinstance(result,dict) and 'pool_error' in result:
+            if result.get('timeout'):raise TimeoutError(result['pool_error'])
+            raise ValueError(result['pool_error'])
+        if (not isinstance(result,dict) or set(result)!={'values'} or
+                not isinstance(result['values'],list) or len(result['values'])!=len(smiles)):
+            raise RemoteCalculationError('Invalid CReM pool chunk; claim retained')
+        values=result['values']
+        if phase=='canonical':
+            if any(not isinstance(value,str) or not value for value in values):
+                raise RemoteCalculationError('Invalid CReM canonical result; claim retained')
+        else:
+            try:
+                for row in values:
+                    if set(row)!={'ro5','qed','sa','fingerprint','anchor_key'}:raise ValueError('quality fields')
+                    row['fingerprint']=bytes.fromhex(row['fingerprint'])
+            except (TypeError,ValueError,KeyError) as exc:
+                raise RemoteCalculationError('Invalid CReM quality result; claim retained') from exc
+        return values
+
     def crem_candidates(self, parent, history, uid, cfg):
         result = self.exchange(dict(kind='crem_candidates',molblock=Chem.MolToMolBlock(parent),
             history=provenance.snapshot(parent,history),uid=uid,radius=cfg['crem-radius']))

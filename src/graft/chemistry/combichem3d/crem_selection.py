@@ -51,59 +51,97 @@ def _check_deadline(deadline):
         raise TimeoutError('CReM 2D selection time budget reached; frozen inputs retained')
 
 
-def build_pool(parents, excluded, target, seed, settings, deadline):
-    """Sample up to 10N novel identities with equal parent opportunity.
+def canonical_chunk(smiles, deadline):
+    result=[]
+    for index,value in enumerate(smiles):
+        if index%64==0:_check_deadline(deadline)
+        mol=Chem.MolFromSmiles(value)
+        if mol is None:raise ValueError('Invalid SMILES in a frozen CReM operation')
+        result.append(canonical_smiles(mol))
+    return result
 
-    Per-parent hash order avoids taking only the first enumerated attachment
-    site. Round-robin admission redistributes exhausted shares automatically.
-    Duplicates keep one deterministic owner and consume no second quota.
+
+def quality_chunk(smiles, seed, settings, deadline):
+    generator=rdFingerprintGenerator.GetMorganGenerator(
+        radius=settings['fingerprint_radius'],fpSize=settings['fingerprint_bits'])
+    result=[]
+    for index,value in enumerate(smiles):
+        if index%64==0:_check_deadline(deadline)
+        mol=Chem.MolFromSmiles(value)
+        mw,logp=Descriptors.MolWt(mol),Crippen.MolLogP(mol)
+        row=dict(ro5=sum((mw>500,logp>5,Lipinski.NumHDonors(mol)>5,Lipinski.NumHAcceptors(mol)>10)),
+                 qed=float(QED.qed(mol)),sa=float(calculate_sa_score_for_mol(mol)),
+                 fingerprint=generator.GetFingerprint(mol).ToBinary(),
+                 anchor_key=hashlib.sha256(f'{seed}:anchor:{value}'.encode()).hexdigest())
+        if not all(math.isfinite(row[key]) for key in ('qed','sa')):
+            raise ValueError('Nonfinite CReM candidate quality descriptors')
+        result.append(row)
+    return result
+
+
+def _chunks(rows, size=64):
+    chunk=[]
+    for row in rows:
+        chunk.append(row)
+        if len(chunk)==size:
+            yield chunk
+            chunk=[]
+    if chunk:yield chunk
+
+
+def build_pool(parents, excluded, target, seed, settings, deadline, *, map_chunks=None):
+    """Parallel pure chunks, followed by the unchanged ordered unique admission.
+
+    Results are consumed in frozen parent/operation order regardless of native
+    completion order. Cross-parent duplicates keep the original first owner.
     """
-    seen = set(excluded)
-    queues = []
+    def transform(kind,batches):
+        if map_chunks is not None:
+            yield from map_chunks(kind,batches,seed,settings,deadline)
+        else:
+            for values in batches:
+                yield (canonical_chunk(values,deadline) if kind=='canonical' else
+                       quality_chunk(values,seed,settings,deadline))
+    seen=set(excluded)
     for parent in parents:
         _check_deadline(deadline)
         seen.add(parent['smiles'])
+    # Flatten requests across all parents so even a small number of parents can
+    # feed every allocated slot. No full duplicate request list is materialized.
+    batches=_chunks(operation['crem_smiles'] for parent in parents for operation in parent['plan']['operations'])
+    canonical=(value for values in transform('canonical',batches) for value in values)
+    queues=[]
     for parent in parents:
-        choices = {}
-        for ordinal, operation in enumerate(parent['plan']['operations']):
-            if ordinal % 256 == 0:
-                _check_deadline(deadline)
-            mol = Chem.MolFromSmiles(operation['crem_smiles'])
-            if mol is None:
-                raise ValueError('Invalid SMILES in a frozen CReM operation')
-            smiles = canonical_smiles(mol)
+        choices={}
+        for ordinal,operation in enumerate(parent['plan']['operations']):
+            if ordinal%256==0:_check_deadline(deadline)
+            try:smiles=next(canonical)
+            except StopIteration as exc:raise ValueError('Missing canonical CReM chunk result') from exc
             if smiles not in seen:
-                choices.setdefault(smiles, dict(operation, source_ordinal=ordinal))
-        ordered = sorted(choices, key=lambda s: (hashlib.sha256(f'{seed}:{s}'.encode()).digest(), s))
-        queues.append((parent['id'], deque((s, choices[s]) for s in ordered)))
-    admitted = []
-    active = deque(queues)
-    limit = target * settings['pool_multiplier']
-    while active and len(admitted) < limit:
+                choices.setdefault(smiles,dict(operation,source_ordinal=ordinal))
+        ordered=sorted(choices,key=lambda value:(hashlib.sha256(f'{seed}:{value}'.encode()).digest(),value))
+        queues.append((parent['id'],deque((value,choices[value]) for value in ordered)))
+    if next(canonical,None) is not None:raise ValueError('Extra canonical CReM chunk result')
+    admitted=[]
+    active=deque(queues)
+    limit=target*settings['pool_multiplier']
+    while active and len(admitted)<limit:
         _check_deadline(deadline)
-        pid, queue = active.popleft()
+        pid,queue=active.popleft()
         while queue:
-            smiles, operation = queue.popleft()
+            smiles,operation=queue.popleft()
             if smiles not in seen:
                 seen.add(smiles)
-                admitted.append(dict(parent_pose=pid, smiles=smiles, operation=operation))
+                admitted.append(dict(parent_pose=pid,smiles=smiles,operation=operation))
                 break
-        if queue:
-            active.append((pid, queue))
-    generator = rdFingerprintGenerator.GetMorganGenerator(
-        radius=settings['fingerprint_radius'], fpSize=settings['fingerprint_bits'])
-    for index, row in enumerate(admitted):
-        if index % 64 == 0:
-            _check_deadline(deadline)
-        mol = Chem.MolFromSmiles(row['smiles'])
-        mw, logp = Descriptors.MolWt(mol), Crippen.MolLogP(mol)
-        row.update(ro5=sum((mw > 500, logp > 5, Lipinski.NumHDonors(mol) > 5,
-                            Lipinski.NumHAcceptors(mol) > 10)),
-                   qed=float(QED.qed(mol)), sa=float(calculate_sa_score_for_mol(mol)),
-                   fingerprint=generator.GetFingerprint(mol).ToBinary(),
-                   anchor_key=hashlib.sha256(f'{seed}:anchor:{row["smiles"]}'.encode()).hexdigest())
-        if not all(math.isfinite(row[key]) for key in ('qed', 'sa')):
-            raise ValueError('Nonfinite CReM candidate quality descriptors')
+        if queue:active.append((pid,queue))
+    batches=_chunks(row['smiles'] for row in admitted)
+    qualities=(value for values in transform('quality',batches) for value in values)
+    for index,row in enumerate(admitted):
+        if index%64==0:_check_deadline(deadline)
+        try:row.update(next(qualities))
+        except StopIteration as exc:raise ValueError('Missing CReM quality chunk result') from exc
+    if next(qualities,None) is not None:raise ValueError('Extra CReM quality chunk result')
     return admitted
 
 
