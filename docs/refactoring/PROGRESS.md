@@ -1,5 +1,48 @@
 # T1–T9 current progress
 
+## 2026-12-06 six-step ownership refactoring — applied
+
+All six user-approved steps are implemented in the working tree:
+
+1. Completion/recovery predicates belong to `completion.py`; driver compatibility
+   entry points retain late callback resolution. Stages no longer import driver.
+2. Eighteen active core functions move to reference, LibInvent training, LigPrep
+   and Glide modules. `_core.py` shrinks from 3,967 to 2,592 lines, preserving all
+   88 top-level API signatures/decorators and the normalized implementation ASTs.
+3. Compact Amber/Glide log formatting lives in a pure leaf module, with existing
+   logging exports preserved and old loaded logger modules supported.
+4. Active backend selection passes explicit process targets and scoped callbacks
+   instead of installing global scientific functions. Streamed calculation,
+   persistence and completion have separate helpers; legacy adapters remain.
+5. Configuration parsing is decomposed into focused helpers with identical
+   defaults, precedence, validation errors and mutable/live MD behavior.
+6. Persistence domains use six explicit late-bound compatibility methods;
+   static record contracts add no runtime validation or schema changes.
+
+Final installed suite: **3,420 passed / 8 skipped / zero failures** (134.64 s;
+362 warnings). Compileall, package/CLI imports and whitespace checks pass.
+All 146 Python modules match the built wheel, and isolated wheel imports/RDKit
+canonicalization pass. All 115 untouched original modules are byte-identical.
+Independent audits preserve 346 complete configuration outcomes, eight generated
+native helpers, six CLI help outputs, 124 normalized SQL function bodies, four
+scientific callback bodies and the MD pipeline body.
+
+`agy-left` implemented and tested the configuration extraction (235 focused
+cases) and began the final review, then reached its service quota. Codex finished
+independent compatibility review and verification; final agy approval is pending.
+Production databases, outputs, claims, submitted jobs and example TOMLs were
+not changed. Local tests do not establish real external scientific accuracy,
+production performance or multi-host recovery.
+
+Source backups, exact hashes, audit results and logs are retained under
+`tmp/refactor-six-20261206/`. The `original` tree preserves the immediately prior
+runtime, including the pre-existing compact timeout log. `restore-runtime.py
+--check` verifies source integrity without mutation; source restoration is only
+for a stopped controller and refuses later edits. Source-guarded unfinished CReM
+runs may require that preserved prior runtime; do not reset jobs or alter saved
+hashes to bypass recovery checks. This is not a universal historical recovery
+version. No Git commit or push was performed for this follow-up.
+
 ## 2026-12-06 publication: CReM parallelism and LigPrep CPU budget
 
 Final combined source/test verification: **3,358 passed / 8 skipped / zero

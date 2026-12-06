@@ -1,4 +1,5 @@
 """Characterize MD upstream gates before selection/claims or any remote action."""
+from graft import completion
 from types import SimpleNamespace
 
 import pytest
@@ -34,7 +35,7 @@ def gates(tmp_path, monkeypatch):
         assert kwargs==dict(target_count=4,prime_count=4,amber_keep_count=None,prime_enabled=True)
         return 'DB upstream waiting'
     monkeypatch.setattr(prime_gbsa_async,'load_job',load)
-    monkeypatch.setattr(driver,'external_completion_reason',external)
+    monkeypatch.setattr(completion,'external_completion_reason',external)
     monkeypatch.setattr(database,'stage_is_running',active)
     monkeypatch.setattr(database,'md_gbsa_readiness_reason',readiness)
     def forbidden(*a,**kw):

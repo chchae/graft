@@ -1,3 +1,4 @@
+from graft import completion
 import csv
 import json
 import itertools
@@ -1148,7 +1149,7 @@ def test_glide_only_generation_advances_without_any_gbsa_results(project,monkeyp
     prepare_iteration_scaffold(project,1,create=True)
     project.prime_gbsa_enabled=False
     project.schrodinger=Path('/suite')
-    monkeypatch.setattr(driver,'external_completion_reason',lambda *a:None)
+    monkeypatch.setattr(completion,'external_completion_reason',lambda *a:None)
     with database.connect(project.db_path) as conn:
         conn.executemany('INSERT INTO compound(name,smiles,iteration,state,docking_score) '
                          'VALUES (?,?,1,?,?)',

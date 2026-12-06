@@ -18,6 +18,8 @@ import sys
 
 # Explicit call-scoped hooks keep existing monkeypatch/recovery bindings intact.
 _compatibility_api = sys.modules[__name__]
+from graft._persistence.legacy_hooks import LegacyDatabaseHooks
+_legacy_hooks = LegacyDatabaseHooks(lambda: _compatibility_api._core)
 
 
 RDK_DESCRIPTOR_TYPES = {

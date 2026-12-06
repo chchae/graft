@@ -1,5 +1,14 @@
 # Architecture
 
+2026-12-06 six-step follow-up: shared completion policy has no stage-to-driver
+imports; the driver remains a supervisor. Active reference/training/LigPrep/Glide
+implementations have explicit owners behind the core compatibility facade.
+Active CombiChem backend selection uses explicit callable targets and scoped
+scientific callbacks. Persistence exposes six narrow late-bound legacy hooks;
+record types are static only. Config composition and log formatting preserve
+existing evaluation/output contracts. Legacy APIs and streaming facade generator
+lifetimes remain supported. See the latest handoff/progress for verification.
+
 2026-12-06 CReM parallel planning: SQLite owns per-site claims and atomic parent
 plan publication. Pure Slurm slots calculate sites and bounded 2D chunks; ordered
 admission and global selection stay with the stage claim owner. Idle calculator

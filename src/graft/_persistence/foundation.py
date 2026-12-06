@@ -3,6 +3,7 @@
 No workflow import or connection is performed at module import time.
 """
 from __future__ import annotations
+from graft._persistence.legacy_hooks import legacy_hooks
 
 
 def ensure_rdkit_descriptor_columns(conn, *, _api):
@@ -72,7 +73,7 @@ def set_state(
     state: str,
     failed_stage: str | None = None,
     failure_message: str | None = None, *, _api) -> None:
-    return _api._core.set_compound_state(
+    return legacy_hooks(_api).set_compound_state(
         ids,
         state,
         failed_stage,
@@ -98,7 +99,7 @@ def claim_compounds(
     if expected_states == (claimed_state,):
         raise ValueError("Claimed state must differ from expected state")
 
-    conn = _api._core.open_sqlite(_api.Path(path))
+    conn = legacy_hooks(_api).open_sqlite(_api.Path(path))
     try:
         conn.execute("BEGIN IMMEDIATE")
         state_marks = ",".join("?" for _ in expected_states)
@@ -138,7 +139,7 @@ def claim_compounds(
 
 
 def find_iteration(stage: str, path: str | Path, *, _api) -> int | None:
-    return _api._core.find_iteration_for_state(stage, path)
+    return legacy_hooks(_api).find_iteration_for_state(stage, path)
 
 
 def open_sqlite(path, *, _api):
@@ -312,7 +313,7 @@ def set_compound_state(
     if db_path is None:
         raise ValueError("db_path is required to update compound states")
     marks = ",".join("?" for _ in ids)
-    with _api._core.open_sqlite(db_path) as conn:
+    with legacy_hooks(_api).open_sqlite(db_path) as conn:
         conn.execute(
             f"""
             UPDATE compound
@@ -335,7 +336,7 @@ def find_iteration_for_state(stage: str, db_path: str | Path, *, _api) -> int | 
     }
     if stage not in conditions:
         raise ValueError(stage)
-    with _api._core.open_sqlite(db_path) as conn:
+    with legacy_hooks(_api).open_sqlite(db_path) as conn:
         row = conn.execute(
             f"SELECT MIN(iteration) FROM compound WHERE {conditions[stage]}"
         ).fetchone()
@@ -353,7 +354,7 @@ def find_iteration_for_state(stage: str, db_path: str | Path, *, _api) -> int | 
 
 
 def get_max_iteration(db_path: str | Path, *, _api) -> int:
-    with _api._core.db_connect(db_path) as conn:
+    with legacy_hooks(_api).db_connect(db_path) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT COALESCE(MAX(iteration), 0) FROM compound"
@@ -363,7 +364,7 @@ def get_max_iteration(db_path: str | Path, *, _api) -> int:
 
 def get_iteration_counts(
     iteration: int, db_path: str | Path, *, _api) -> tuple[int, int]:
-    with _api._core.db_connect(db_path) as conn:
+    with legacy_hooks(_api).db_connect(db_path) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 '''
@@ -384,7 +385,7 @@ def get_existing_canonical_smiles(cur, *, _api):
     existing = set()
 
     for (smiles,) in cur:
-        canonical = _api._core.canonicalize_smiles(smiles)
+        canonical = legacy_hooks(_api).canonicalize_smiles(smiles)
         if canonical is not None:
             existing.add(canonical)
 
@@ -392,7 +393,7 @@ def get_existing_canonical_smiles(cur, *, _api):
 
 
 def get_reference_name(reference_id, db_path, *, _api):
-    with _api._core.db_connect(db_path) as conn:
+    with legacy_hooks(_api).db_connect(db_path) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 '''
@@ -415,7 +416,7 @@ def get_reference_name(reference_id, db_path, *, _api):
 
 
 def state_counts(iteration, db_path, *, _api):
-    with _api._core.open_sqlite(db_path) as conn:
+    with legacy_hooks(_api).open_sqlite(db_path) as conn:
         return conn.execute(
             """
             SELECT state, COUNT(*)
@@ -429,7 +430,7 @@ def state_counts(iteration, db_path, *, _api):
 
 
 def list_iteration_compounds(iteration, db_path, where="1=1", *, _api):
-    with _api._core.open_sqlite(db_path) as conn:
+    with legacy_hooks(_api).open_sqlite(db_path) as conn:
         return conn.execute(
             f"SELECT id,name,smiles,similar_to,similarity FROM compound WHERE iteration=? AND {where} ORDER BY id",
             (iteration,),

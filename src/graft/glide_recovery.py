@@ -139,8 +139,8 @@ def _enforce_tree_timeout(suite, directory, record, timeout_seconds, *, jobs=Non
         _native_recovery_command([str(Path(suite) / 'jsc'), 'stop', *running], directory, 30)
         record['timeout_stop_sent_at'] = now
         save_record(directory, record)
-        print(f"Glide {record['job_id']}: {record['timeout_seconds']}s timeout; "
-              'stop requested, waiting for parent/children to terminate.', flush=True)
+        from graft.stages._formatters import glide_timeout_message
+        print(glide_timeout_message(record['job_id'],record['timeout_seconds']),flush=True)
     return 'RUNNING'
 
 
@@ -402,3 +402,19 @@ def _submit_guarded(suite, command, directory, live):
     live.append(dict(jobId=record['job_id'], jobName='glide_shared_batch', status='RUNNING',
                      spec=dict(launchParams=dict(launchDirectory=str(directory.resolve())))))
     return record['job_id']
+
+
+def amber_upstream_reason(args, iteration):
+    """Retain Amber's saved-Glide checks, including its download short circuit."""
+    from graft.paths import stage_directory
+    from graft import schrodinger_guard as guard
+    for path in (stage_directory(args.output, iteration, 'glide')).glob('*/glide_job.json'):
+        record = load_record(path.parent)
+        if record.get('downloaded'):
+            continue
+        if not record.get('job_id'):
+            return 'saved Glide submission identity uncertain.'
+        details = guard.job_details(args.schrodinger, record['job_id'])
+        if not details or any(job.get('status') not in guard.TERMINAL for job in details):
+            return f'saved Glide parent/children still active: {record["job_id"]}'
+    return None

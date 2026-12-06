@@ -1,4 +1,5 @@
 """Workflow regressions; mocked energies do not validate scientific calculations."""
+from graft import completion
 import json
 import copy
 from pathlib import Path
@@ -199,7 +200,7 @@ def test_no_md_candidates_reports_blocker_before_source_or_remote_work(db, monke
         conn.execute('UPDATE compound SET iteration=?,state=?,docking_score=NULL,prime_gbsa_score=?',
                      (iteration, state, score))
         before = conn.execute('SELECT * FROM compound ORDER BY id').fetchall()
-    monkeypatch.setattr(driver, 'external_completion_reason', lambda *a: None)
+    monkeypatch.setattr(completion, 'external_completion_reason', lambda *a: None)
     monkeypatch.setattr('graft.prime_gbsa_async.load_job', lambda *a: None)
     monkeypatch.setattr(md_gbsa, 'settings_for', lambda *a: pytest.fail('Inspected nonexistent Prime file'))
     monkeypatch.setattr(md_gbsa, 'ssh', lambda *a, **kw: pytest.fail('Contacted remote host'))
@@ -219,7 +220,7 @@ def test_no_md_candidates_reports_blocker_before_source_or_remote_work(db, monke
 def test_md_worker_waits_for_upstream_before_inspecting_source(db, monkeypatch, capsys, state):
     with database.connect(db) as conn:
         conn.execute('UPDATE compound SET state=?,prime_gbsa_score=NULL WHERE id=4', (state,))
-    monkeypatch.setattr(driver, 'external_completion_reason', lambda *a: None)
+    monkeypatch.setattr(completion, 'external_completion_reason', lambda *a: None)
     monkeypatch.setattr('graft.prime_gbsa_async.load_job', lambda *a: None)
     monkeypatch.setattr(md_gbsa, 'settings_for', lambda *a: pytest.fail('Inspected source while upstream pending'))
     monkeypatch.setattr(md_gbsa, 'ssh', lambda *a, **kw: pytest.fail('Contacted remote host'))
@@ -231,7 +232,7 @@ def test_md_worker_waits_for_upstream_before_inspecting_source(db, monkeypatch, 
 
 
 def test_eligible_md_candidates_still_require_final_prime_coordinates(db, monkeypatch):
-    monkeypatch.setattr(driver, 'external_completion_reason', lambda *a: None)
+    monkeypatch.setattr(completion, 'external_completion_reason', lambda *a: None)
     monkeypatch.setattr('graft.prime_gbsa_async.load_job', lambda *a: None)
     monkeypatch.setattr(md_gbsa, 'ssh', lambda *a, **kw: pytest.fail('Contacted remote host without source'))
     args = SimpleNamespace(db_path=db, output=db.parent, md_gbsa_enabled=True,

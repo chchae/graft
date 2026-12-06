@@ -1,4 +1,5 @@
 """Optional upstream scoring and unchanged MD inputs/recovery; no native science."""
+from graft import completion
 import copy
 import csv
 import json
@@ -166,7 +167,7 @@ def test_missing_or_duplicate_pose_stops_before_claims_or_ssh(pose_inputs, probl
         data[str(poses)] = data[str(poses)][1:]
     else:
         data[str(poses)].append(data[str(poses)][0].copy())
-    monkeypatch.setattr(driver, 'external_completion_reason', lambda *a: None)
+    monkeypatch.setattr(completion, 'external_completion_reason', lambda *a: None)
     monkeypatch.setattr(md_gbsa, 'ssh', lambda *a, **kw: pytest.fail('Contacted remote before pose validation'))
     with pytest.raises(ValueError, match='Missing optimized Prime pairs|Duplicate final Prime pose'):
         md_gbsa.run(args, 1)
@@ -197,7 +198,7 @@ def test_worker_freezes_fallback_inputs_and_recovers_them_when_flags_change(pose
             conn.execute('UPDATE compound SET amber_gbsa_score=-40')
             conn.execute('UPDATE compound SET amber_gbsa_score=-80 WHERE id=4')
     ranking = database.md_gbsa_candidates(args.db_path, 1, prime_enabled=False)
-    monkeypatch.setattr(driver, 'external_completion_reason', lambda *a: None)
+    monkeypatch.setattr(completion, 'external_completion_reason', lambda *a: None)
     monkeypatch.setattr(md_gbsa, 'ssh', lambda *a, **kw: '')
     monkeypatch.setattr(md_gbsa, 'upload', lambda *a: None)
     monkeypatch.setattr(md_gbsa, 'remote_call', lambda *a: 'GRAFT_MD={"status":"ready"}')

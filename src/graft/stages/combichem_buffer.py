@@ -6,6 +6,7 @@ from pathlib import Path
 import time
 
 from graft import database
+from graft._persistence.contracts import ProbeReport
 from graft.chemistry.combichem3d.logging_utils import logger
 
 
@@ -94,7 +95,7 @@ class ProbeBuffer:
             raise RuntimeError('Unrecovered probe journal; restart under the stage lock')
         return self
 
-    def save(self, uid, report):
+    def save(self, uid: str, report: ProbeReport):
         # Snapshot before callers add candidates to the same report dictionary.
         row = json.loads(json.dumps(dict(parent_pose=self.parent_pose, site=uid, report=report)))
         _append_journal(self.path, row)

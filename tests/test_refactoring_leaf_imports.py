@@ -7,6 +7,9 @@ import pytest
 
 @pytest.mark.parametrize('module', [
     'graft.chemistry.smiles', 'graft._job_record', 'graft.stages.prime_gbsa_flow',
+    'graft.stages._formatters', 'graft.reference_flow', 'graft.chemistry.libinvent_training',
+    'graft.stages.ligprep_flow', 'graft.stages.glide_io',
+    'graft._persistence.legacy_hooks', 'graft._persistence.contracts',
     'graft.chemistry.libinvent_decomposition', 'graft.chemistry.libinvent_scaffold',
     'graft._persistence.foundation', 'graft._persistence.generation',
     'graft._persistence.glide', 'graft._persistence.growth',

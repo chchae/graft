@@ -12,6 +12,34 @@ _BATCH_QUIET_SECONDS = 15.
 _BATCH_MAX_SECONDS = 60.
 
 
+
+def task_binding(settings,key):
+    root = local.task_root(settings, *key)
+    pool = root/'prime/pool.json'
+    if pool.exists():
+        return 'pool:'+json.loads(pool.read_text())['batch']
+    if (root/'prime/prime.job.json').exists():
+        return 'legacy:'+str(root)
+    return None
+
+def identified_parent(settings,key,token):
+    root = local.task_root(settings, *key)
+    member = root/'prime/prime.job.json'
+    parent = (root.parents[1]/'pools'/token[5:]/'prime/prime.job.json'
+              if token.startswith('pool:') else member)
+    if not member.exists() or not parent.exists():
+        return False
+    identity = json.loads(member.read_text()).get('job_id')
+    return bool(identity) and identity == json.loads(parent.read_text()).get('job_id')
+
+
+
+def coalescing_due(ready_since, now, preparing):
+    """Pure batch timing decision; retain both quiet and absolute deadlines."""
+    return bool(ready_since) and (
+        now-min(ready_since.values())>=_BATCH_MAX_SECONDS or
+        (not preparing and now-max(ready_since.values())>=_BATCH_QUIET_SECONDS))
+
 def run(args, iteration, settings, tasks, progress, status_file, directory,
         resolved, progress_lock, admission_errors):
     """Keep scientific I/O off the single SQLite/submission owner.
@@ -46,25 +74,6 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
                 resolved.add(cid)
             remaining.pop(key, None)
             prepared.discard(key)
-
-    def binding(key):
-        root = local.task_root(settings, *key)
-        pool = root/'prime/pool.json'
-        if pool.exists():
-            return 'pool:'+json.loads(pool.read_text())['batch']
-        if (root/'prime/prime.job.json').exists():
-            return 'legacy:'+str(root)
-        return None
-
-    def identified_parent(key, token):
-        root = local.task_root(settings, *key)
-        member = root/'prime/prime.job.json'
-        parent = (root.parents[1]/'pools'/token[5:]/'prime/prime.job.json'
-                  if token.startswith('pool:') else member)
-        if not member.exists() or not parent.exists():
-            return False
-        identity = json.loads(member.read_text()).get('job_id')
-        return bool(identity) and identity == json.loads(parent.read_text()).get('job_id')
 
     # A per-compound controller runs in only one I/O future at a time. Native
     # submissions and all SQLite mutations stay in this thread, under the guard.
@@ -128,7 +137,7 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
                         continue
                     if (local.task_root(settings, *key)/'result.json').exists():
                         continue  # Wait for a collection slot, never poll/submit again.
-                    token = binding(key)
+                    token = task_binding(settings,key)
                     (bound if token else unbound).append((key, token))
                 incoming = bool(preparing) or any(key not in prepared and key not in collecting.values()
                                                   for key in remaining)
@@ -139,10 +148,7 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
                 # cannot postpone the oldest prepared input indefinitely.
                 ready_since = {key: ready_since.get(key, now) for key, _ in unbound}
                 # A slow/stuck transfer must not extend the absolute deadline.
-                batch_due = bool(ready_since) and (
-                    now - min(ready_since.values()) >= _BATCH_MAX_SECONDS
-                    or (not preparing
-                        and now - max(ready_since.values()) >= _BATCH_QUIET_SECONDS))
+                batch_due = coalescing_due(ready_since,now,bool(preparing))
                 candidate = next(((key, token) for key, token in bound
                                   if time.monotonic() >= next_poll.get(token, 0)), None)
                 if candidate is None and unbound and (ready_frames >= settings['local_compute']['slots']
@@ -154,7 +160,7 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
                     key, token = candidate
                     cid, replica, root = remaining[key]
                     try:
-                        if token != 'new' and identified_parent(key, token):
+                        if token != 'new' and identified_parent(settings,key,token):
                             # The remote adapter enforces an identified journal
                             # at the actual native call. No submission is possible,
                             # so unrelated GPU/global admission queries are avoided.
@@ -177,7 +183,7 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
                         print(str(exc))
                         return
                     next_poll[token] = time.monotonic()+_POLL_SECONDS
-                    actual = binding(key)
+                    actual = task_binding(settings,key)
                     if actual:
                         next_poll[actual] = next_poll[token]
                         if token == 'new' and actual.startswith('pool:'):

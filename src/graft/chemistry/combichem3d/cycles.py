@@ -178,7 +178,7 @@ def terminal_h_candidates(frame, history, previous):
                    and a.GetTotalNumHs(includeNeighbors=True)>0],key=lambda row:(-row[1],row[0]))
 
 
-def prepare_next_frame(db, iteration, cfg, checker, deadline):
+def prepare_next_frame(db, iteration, cfg, checker, deadline, *, probe_fn=None, mcs_fn=None):
     previous=database.growth_previous_frame(db,iteration)
     saved=database.growth_cycle_info(db,iteration)
     if 'prepared_frame' in saved:
@@ -197,7 +197,7 @@ def prepare_next_frame(db, iteration, cfg, checker, deadline):
             database.growth_request_stop(db,'no_eligible_elites')
             return
         def checkpoint(value):database.growth_cycle_checkpoint(db,iteration,dict(value,previous_mcs_attempts=previous_attempts))
-        selected,report=select_mcs(elites,previous,cfg,deadline,checkpoint)
+        selected,report=(select_mcs if mcs_fn is None else mcs_fn)(elites,previous,cfg,deadline,checkpoint)
         if selected is None:
             if report.get('status')=='required_growth_sites_unavailable':
                 checkpoint(report)
@@ -223,7 +223,7 @@ def prepare_next_frame(db, iteration, cfg, checker, deadline):
         probe=report['probes'].get(uid)
         if probe is None or probe.get('budget_interrupted'):
             seed=int.from_bytes(hashlib.sha256(f'{cfg["seed"]}:{iteration}:{uid}'.encode()).digest()[:4],'big')%2147483646
-            result=methyl_probe(frame,history,uid,checker,cfg,seed,deadline)
+            result=(methyl_probe if probe_fn is None else probe_fn)(frame,history,uid,checker,cfg,seed,deadline)
             probe={k:v for k,v in result.items() if k!='pose'}
             probe.update(bond_distance=distance,budget_interrupted=time.time()>=deadline,gates_enumeration=False,
                          root_attachment=root)

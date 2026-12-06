@@ -23,19 +23,11 @@ def _run_stage(args, iteration):
     if reason or any(database.stage_is_running(args.db_path, stage) for stage in ('generate', 'synthetic_feasibility', 'ligprep', 'glide', 'prime_gbsa')):
         print(f'Amber GBSA waiting: {reason or "upstream/Prime worker still running"}.')
         return
-    from graft import schrodinger_guard as guard
-    from graft.glide_recovery import load_record
-    for path in (stage_directory(args.output, iteration, 'glide')).glob('*/glide_job.json'):
-        record = load_record(path.parent)
-        if record.get('downloaded'):
-            continue
-        if not record.get('job_id'):
-            print('Amber GBSA waiting: saved Glide submission identity uncertain.')
-            return
-        details = guard.job_details(args.schrodinger, record['job_id'])
-        if not details or any(job.get('status') not in guard.TERMINAL for job in details):
-            print(f'Amber GBSA waiting: saved Glide parent/children still active: {record["job_id"]}')
-            return
+    from graft.glide_recovery import amber_upstream_reason
+    reason=amber_upstream_reason(args,iteration)
+    if reason:
+        print('Amber GBSA waiting: '+reason)
+        return
     if load_prime(stage_directory(args.output, iteration, 'prime_gbsa')) is not None or database.has_running_prime_gbsa(args.db_path, iteration):
         print('Amber GBSA waiting for existing Prime claims/submissions. Recover them with graft prime_gbsa first.')
         return

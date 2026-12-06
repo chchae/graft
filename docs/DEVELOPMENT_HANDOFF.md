@@ -1,5 +1,69 @@
 # Graft Development Handoff
 
+## Six-step ownership follow-up (2026-12-06)
+
+The user approved all six steps following a read-only review with `agy-left`.
+Implementation was verified in `tmp/refactor-six-20261206/candidate` and applied
+to the working tree. The sibling
+`original` preserves the complete starting tree including the uncommitted compact
+Glide timeout message. Production DBs/jobs/results and example TOMLs were not
+changed by this refactoring.
+
+- Shared gates: `completion.py` owns the old driver reference/native predicates
+  and iteration choice. Driver compatibility callbacks still resolve at call
+  time. Generate/CReM/FEP/MD import completion instead of driver. Amber's exact
+  saved-Glide scan is delegated to `glide_recovery.amber_upstream_reason`.
+- Core: 18 active functions extracted into `reference_flow`,
+  `chemistry.libinvent_training`, `stages.ligprep_flow`, `stages.glide_io`.
+  All 88 original top-level API signatures/decorators and the 18 normalized
+  implementation ASTs match. Core is 2,592 lines versus 3,967 at the start.
+  Inline vendor script generators and legacy runners remain supported.
+- Formatting: existing compact Amber running/commit and Glide timeout strings
+  are pure functions in `_formatters`, re-exported by `_logging`; output content and supervision signals stay.
+- Backends: active dispatch no longer calls install/uninstall. `select_worker`
+  selects explicit targets; named-host SSH keeps its old host-slot ordering and
+  writer omission while passing a scoped search callable. Slurm passes frame
+  probe/MCS callbacks explicitly. Local defaults and existing override seams
+  remain. Legacy singleton install APIs are retained solely for compatibility.
+  Network production and streamed persistence/finishing have separate helpers;
+  MD binding and quiet/absolute coalescing are extracted with identical AST.
+- Config: agy decomposed the remaining loader and identical validation rules.
+  Independent old/new verification compares 346 cases, including full ordered
+  values/types and exception classes/messages. Live MD options remain mutable.
+- DB: domains use `LegacyDatabaseHooks` instead of direct `_api._core` access.
+  The six legacy methods are resolved per call so existing overrides continue.
+  A capability fallback also supports an already-loaded older facade without
+  retrofitting its module globals; new log callers import the new pure leaf
+  directly so an older loaded `_logging` module remains compatible.
+  SQL/transaction bodies normalize identically across 124 domain functions.
+  Static record contracts add no runtime schema/validation behavior. Three
+  streaming facade generators deliberately keep their connection lifetimes.
+
+Original baseline: 3,358 passed / eight skipped. Candidate final full suite:
+3,417 passed / eight skipped. Final installed verification after three additional
+compatibility cases: **3,420 passed / eight skipped**, 62 added cases versus the
+baseline (134.64 s; 362 warnings). All 146 runtime Python modules match the built
+wheel; isolated wheel imports and RDKit canonicalization pass. The 115 untouched
+original runtime modules remain byte-identical. Focused verification includes 392
+core/input cases, 157 gates/DB cases, 141 logging cases, 110 backend/native cases,
+175 MD/boundary cases and agy's 235 config-focused cases. Eight generated native
+helpers and six CLI help entries retain byte-identical output at the same source
+path. Default scientific callback bodies and MD pipeline ASTs normalize exactly.
+A same-path old/new/restored source-signature audit proves original recovery.
+Local native-socket/tiny-science tests do not validate production throughput,
+energy accuracy or real multi-host recovery.
+
+`agy-left` implemented config/tests and began the full review, then hit its
+service quota. Codex completed the remaining independent review, compatibility
+fixes and verification; do not claim a completed final agy approval. Existing
+stage tests now patch `completion` where that owner moved; their expected
+statuses, gate order and output assertions were retained. Old backend adapter
+contracts remain and new tests prove scoped callbacks/fork behavior. Full logs,
+AST/value/file audits, original source and restoration metadata are under
+`tmp/refactor-six-20261206/`. Restore is for the source version immediately before
+this follow-up, not a blanket recovery version for every historical run.
+Latest post-install verification is recorded in refactoring/PROGRESS.md.
+
 ## Parallel CReM sites and 2D pool follow-up (2026-12-06)
 
 The approved performance follow-up was verified in the isolated candidate

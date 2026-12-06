@@ -309,13 +309,13 @@ def test_wrong_saved_auto_allocation_is_never_used(automatic_project,monkeypatch
     with pytest.raises(RuntimeError,match='identity mismatch'):slurm._await_ready(cfg,root,'555')
 
 
-def test_automatic_dispatch_installs_remote_workers_without_named_hosts(automatic_project,monkeypatch):
+def test_automatic_dispatch_fingerprints_workers_without_mutating_stage(automatic_project,monkeypatch):
     from graft.stages import combichem_remote,combichem_distributed,combichem_3d
     _,cfg=automatic_project
     install=Mock();monkeypatch.setattr(combichem_distributed,'install',install)
     monkeypatch.setattr(slurm,'dispatch',lambda *args:False)
     assert not combichem_remote.dispatch(cfg,flags())
-    install.assert_called_once_with(combichem_3d)
+    install.assert_not_called()
     assert 'combichem_slurm_worker.py' in cfg['remote-implementation-sha256']
 
 

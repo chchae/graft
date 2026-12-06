@@ -3,6 +3,7 @@
 No workflow import or connection is performed at module import time.
 """
 from __future__ import annotations
+from graft._persistence.legacy_hooks import legacy_hooks
 
 
 def growth_saved_settings(path, *, _api):
@@ -58,7 +59,7 @@ def growth_initialize(path, cfg, fingerprint, parents, *, external_iteration=Non
             conn.execute('CREATE INDEX IF NOT EXISTS combichem3d_batch_parent_state ON combichem3d_batch(parent_pose,state)')
             conn.execute('UPDATE combichem3d_run SET settings=? WHERE id=1', (json.dumps(cfg, sort_keys=True),))
             return False
-        _api._core.create_sqlite_schema(conn)
+        legacy_hooks(_api).create_sqlite_schema(conn)
         conn.execute('CREATE UNIQUE INDEX combichem3d_smiles ON compound(smiles)')
         conn.execute('CREATE TABLE combichem3d_run ('
                      'id INTEGER PRIMARY KEY CHECK(id=1), fingerprint TEXT NOT NULL,settings TEXT NOT NULL,'

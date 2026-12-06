@@ -137,3 +137,42 @@ def worker_loop(db, cfg, iteration, result_writer=None):
     finally:
         if remote is not None:
             remote.close()
+
+
+def select_worker(cfg, local_worker):
+    """Select an explicit process target; active dispatch never installs globals.
+
+    The legacy install/uninstall API remains available for existing callers.
+    """
+    if cfg.get('execution-backend')=='slurm':
+        from graft.stages.combichem_slurm_worker import worker_loop as slurm_worker
+        return slurm_worker
+    if local_worker is worker_loop:
+        local_worker=_ORIGINAL_WORKER
+        if local_worker is None:raise RuntimeError('No local worker behind legacy adapter')
+    if cfg.get('worker-hosts'):
+        from functools import partial
+        return partial(run_explicit_worker,local_worker=local_worker)
+    return local_worker
+
+
+def run_explicit_worker(db, cfg, iteration, result_writer=None, *, local_worker):
+    """Preserve host order/legacy writer policy with a call-scoped search hook."""
+    if not cfg.get('worker-hosts'):
+        if result_writer is not None:
+            return local_worker(db,cfg,iteration,result_writer=result_writer)
+        return local_worker(db,cfg,iteration)
+    hosts=[host for host,slots in cfg['worker-hosts'].items() for _ in range(slots)]
+    index=multiprocessing.current_process()._identity[-1]-1
+    host=hosts[index%len(hosts)]
+    local=socket.gethostname().split('.')[0]
+    remote=None
+    logging.getLogger('graft.combichem3d').info('calculator slot host=%s SQLite host=%s',host,local)
+    try:
+        if host.rsplit('@',1)[-1].split('.')[0]!=local:
+            remote=RemoteSearch(host,cfg)
+            local_worker(db,cfg,iteration,search_fn=remote)
+        else:
+            local_worker(db,cfg,iteration)
+    finally:
+        if remote is not None:remote.close()

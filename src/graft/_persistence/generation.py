@@ -3,6 +3,7 @@
 No workflow import or connection is performed at module import time.
 """
 from __future__ import annotations
+from graft._persistence.legacy_hooks import legacy_hooks
 
 
 def restart_calculation_stage(path, iteration, *, _api):
@@ -230,7 +231,7 @@ def crem_parent_selection(path, iteration, count, *, _api):
 
 def project_smiles(path, *, _api):
     with _api.connect(path) as conn:
-        return [(cid, _api._core.canonicalize_smiles(smiles)) for cid,smiles in
+        return [(cid, legacy_hooks(_api).canonicalize_smiles(smiles)) for cid,smiles in
                 conn.execute('SELECT id,smiles FROM compound ORDER BY id')]
 
 
@@ -286,7 +287,7 @@ def import_crem_results(path, iteration, records, stop_reason, *, _api):
             if reason:
                 raise RuntimeError(reason)
             return saved['population_count']
-        existing = {_api._core.canonicalize_smiles(r[0]) for r in conn.execute('SELECT smiles FROM compound')}
+        existing = {legacy_hooks(_api).canonicalize_smiles(r[0]) for r in conn.execute('SELECT smiles FROM compound')}
         parent_ids = None
         if saved['plan']['protocol'] == 'crem_parent_docking_mcs_v1':
             parent_ids = {p['compound_id'] for p in saved['plan']['parents']}
@@ -297,7 +298,7 @@ def import_crem_results(path, iteration, records, stop_reason, *, _api):
         for row in records:
             if row['history']['iteration'] != iteration:
                 raise ValueError('CReM output belongs to a different iteration')
-            smiles = _api._core.canonicalize_smiles(row['smiles'])
+            smiles = legacy_hooks(_api).canonicalize_smiles(row['smiles'])
             if smiles in existing:
                 continue
             if count >= saved['plan']['target_count']:
@@ -1052,7 +1053,7 @@ def missing_rdkit_descriptors(path, iteration, *, _api):
 
 def novel_generated_smiles(path, smiles, *, _api):
     with _api.connect(path) as conn:
-        existing = {_api._core.canonicalize_smiles(row[0]) for row in conn.execute('SELECT smiles FROM compound')}
+        existing = {legacy_hooks(_api).canonicalize_smiles(row[0]) for row in conn.execute('SELECT smiles FROM compound')}
     return [value for value in smiles if value not in existing]
 
 
@@ -1085,7 +1086,7 @@ def insert_generated_candidates(path, iteration, target_count, candidates, *, co
                 return 0  # Replay after commit: never readmit rejected batch rows.
             if current != start or end <= start:
                 raise RuntimeError('Stale or invalid combichem batch cursor')
-        existing = {_api._core.canonicalize_smiles(row[0]) for row in conn.execute('SELECT smiles FROM compound')}
+        existing = {legacy_hooks(_api).canonicalize_smiles(row[0]) for row in conn.execute('SELECT smiles FROM compound')}
         names = {row[0] for row in conn.execute('SELECT name FROM compound')}
         if combichem_progress is not None:
             conn.execute('CREATE TABLE IF NOT EXISTS combichem_batch ('

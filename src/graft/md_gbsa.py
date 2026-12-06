@@ -369,7 +369,7 @@ def _md_upstream_ready(args, iteration: int) -> bool:
     """Keep new MD selections behind saved native work and upstream workers."""
     # Retire native upstream work before freezing any final score ranking.
     from graft.prime_gbsa_async import load_job
-    from graft.driver import external_completion_reason
+    from graft.completion import external_completion_reason
     if load_job(stage_directory(args.output,iteration,'prime_gbsa')) is not None:
         print('MD-GBSA waiting for Prime submission recovery.'); return False
     for stage in ('ligprep', 'glide', 'amber-gbsa', 'prime_gbsa'):

@@ -58,7 +58,7 @@ def _fingerprint(cfg, parents):
 
 
 def _ready(args, iteration):
-    from graft.driver import reference_work_pending, external_completion_reason
+    from graft.completion import reference_work_pending, external_completion_reason
     if reference_work_pending(args):
         return 'iteration 0 calculations are incomplete'
     for previous in range(1, iteration):
@@ -82,7 +82,7 @@ def _ready(args, iteration):
 
 def run_stage(args, requested_iteration):
     if requested_iteration is None:
-        from graft.driver import choose_iteration
+        from graft.completion import choose_iteration
         iteration = choose_iteration(args)
     else:
         iteration = requested_iteration

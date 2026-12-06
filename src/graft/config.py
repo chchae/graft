@@ -446,23 +446,53 @@ def combichem_3d_settings(filename):
     return cfg
 
 
+def _require_bool(value: Any, name: str) -> bool:
+    """Validate an explicit boolean flag without accepting integers."""
+    if not isinstance(value, bool):
+        raise ValueError(f'{name} must be a boolean')
+    return value
+
+
+def _require_positive_int(value: Any, name: str, suffix: str = '') -> int:
+    """Validate an integer >= 1 while rejecting booleans."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f'{name} must be a positive integer{suffix}')
+    return value
+
+
+def _require_ssh_host_entry(value: Any, name: str) -> str:
+    """Validate a single SSH host or alias without slot suffixes or whitespace."""
+    if (not isinstance(value, str) or not value or value.startswith('-')
+            or any(c.isspace() for c in value) or ':' in value):
+        raise ValueError(f'Invalid {name}')
+    return value
+
+
+def _require_absolute_unix_path(value: Any, name: str, description: str) -> str:
+    """Validate an absolute Unix path without line breaks."""
+    if not isinstance(value, str) or not value.startswith('/') or any(c in value for c in '\n\r'):
+        raise ValueError(f'{name} must be {description}')
+    return value
+
+
+def _resolve_local_path(base: Path, value: Any) -> Path:
+    """Resolve a TOML path relative to the directory containing the TOML file."""
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = base / path
+    return path.resolve()
+
+
 def distribution_settings(config):
-    enabled = config.get('distribution-report', True)
-    if not isinstance(enabled, bool):
-        raise ValueError('distribution-report must be a boolean')
-    return {'distribution_report_enabled': enabled}
+    return {'distribution_report_enabled': _require_bool(config.get('distribution-report', True), 'distribution-report')}
 
 
 def md_gbsa_settings(config: dict[str, Any], base: Path | None = None) -> dict[str, Any]:
     """Validate the optional, separate Desmond/Prime protocol and remote paths."""
     base = Path.cwd() if base is None else base
     output = (base / Path(config.get('out-dir', 'output')).expanduser()).resolve()
-    enabled = config.get('md-gbsa', False)
-    if not isinstance(enabled, bool):
-        raise ValueError('md-gbsa must be a boolean')
-    local = config.get('md-gbsa-local-compute', False)
-    if not isinstance(local, bool):
-        raise ValueError('md-gbsa-local-compute must be a boolean')
+    enabled = _require_bool(config.get('md-gbsa', False), 'md-gbsa')
+    local = _require_bool(config.get('md-gbsa-local-compute', False), 'md-gbsa-local-compute')
     result = {'md_gbsa_enabled': enabled, 'md_gbsa_local_compute': local}
     for suffix, default, minimum, maximum in [
         ('snapshots', 20, 1, None), ('replicates', 1, 1, 100),
@@ -486,24 +516,21 @@ def md_gbsa_settings(config: dict[str, Any], base: Path | None = None) -> dict[s
             raise ValueError(f'{key} must be a finite positive number' + (' below 1' if suffix == 'analysis-start-fraction' else ''))
         result['md_gbsa_' + suffix.replace('-', '_')] = float(value)
     count = config.get('md-gbsa-input-count')
-    if count is not None and (isinstance(count, bool) or not isinstance(count, int) or count < 1):
-        raise ValueError('md-gbsa-input-count must be a positive integer')
+    if count is not None:
+        _require_positive_int(count, 'md-gbsa-input-count')
     result['md_gbsa_input_count'] = count
     for suffix, default in [('ssh-host', 'slurm'), ('gpu-host', 'slurm-gpu'), ('cpu-host', 'slurm-cpu'),
                             ('local-host', 'primer')]:
-        value = config.get('md-gbsa-' + suffix, default)
-        if (not isinstance(value, str) or not value or value.startswith('-')
-                or any(c.isspace() for c in value) or ':' in value):
-            raise ValueError(f'Invalid md-gbsa-{suffix}')
-        result['md_gbsa_' + suffix.replace('-', '_')] = value
+        key = 'md-gbsa-' + suffix
+        result['md_gbsa_' + suffix.replace('-', '_')] = _require_ssh_host_entry(config.get(key, default), key)
     for suffix, default in [('schrodinger', '/share/opt/schrodinger/2026-1'),
                             ('remote-work-dir', str(output / 'graft-md-gbsa-runs')),
                             ('local-work-dir', '/home1/prime_share'),
                             ('local-schrodinger', '/home/schrodinger/2025-3-IL')]:
-        value = config.get('md-gbsa-' + suffix, default)
-        if not isinstance(value, str) or not value.startswith('/') or any(c in value for c in '\n\r'):
-            raise ValueError(f'md-gbsa-{suffix} must be an absolute remote path')
-        result['md_gbsa_' + suffix.replace('-', '_')] = value
+        key = 'md-gbsa-' + suffix
+        result['md_gbsa_' + suffix.replace('-', '_')] = _require_absolute_unix_path(
+            config.get(key, default), key, 'an absolute remote path'
+        )
     return result
 
 
@@ -528,21 +555,17 @@ def distribution_project(path):
 
 
 def prime_gbsa_local_settings(config: dict[str, Any]) -> dict[str, Any]:
-    enabled=config.get('prime-gbsa-local-compute',False)
-    if not isinstance(enabled,bool):
-        raise ValueError('prime-gbsa-local-compute must be a boolean')
+    enabled = _require_bool(config.get('prime-gbsa-local-compute', False), 'prime-gbsa-local-compute')
     cpus=config.get('prime-gbsa-local-cpus',16)
     if isinstance(cpus,bool) or not isinstance(cpus,int) or not 1<=cpus<=192:
         raise ValueError('prime-gbsa-local-cpus must be an integer between 1 and 192')
-    host=config.get('prime-gbsa-local-host','primer')
-    if not isinstance(host,str) or not host or host.startswith('-') or ':' in host or any(c.isspace() for c in host):
-        raise ValueError('Invalid prime-gbsa-local-host')
+    host = _require_ssh_host_entry(config.get('prime-gbsa-local-host', 'primer'), 'prime-gbsa-local-host')
     result=dict(prime_gbsa_local_compute=enabled,prime_gbsa_local_cpus=cpus,prime_gbsa_local_host=host)
     for suffix,default in [('work-dir','/home1/prime_share'),('schrodinger','/home/schrodinger/2025-3-IL')]:
-        value=config.get('prime-gbsa-local-'+suffix,default)
-        if not isinstance(value,str) or not value.startswith('/') or any(c in value for c in '\n\r'):
-            raise ValueError('prime-gbsa-local-'+suffix+' must be an absolute path')
-        result['prime_gbsa_local_'+suffix.replace('-','_')]=value
+        key = 'prime-gbsa-local-' + suffix
+        result['prime_gbsa_local_'+suffix.replace('-','_')] = _require_absolute_unix_path(
+            config.get(key, default), key, 'an absolute path'
+        )
     return result
 
 
@@ -557,19 +580,17 @@ def prime_gbsa_flexdist(config: dict[str, Any]) -> float:
 
 def generation_settings(config: dict[str, Any], base: Path) -> dict[str, Any]:
     """Select the generator without requiring a REINVENT runtime for combichem."""
-    mcs_timeout = config.get('mcs-timeout', 60)
-    if isinstance(mcs_timeout, bool) or not isinstance(mcs_timeout, int) or mcs_timeout < 1:
-        raise ValueError('mcs-timeout must be a positive integer in seconds')
+    mcs_timeout = _require_positive_int(config.get('mcs-timeout', 60), 'mcs-timeout', ' in seconds')
     value = config.get('sidechain-library')
     if value is not None and (not isinstance(value, str) or not value.strip()):
         raise ValueError('sidechain-library must be a nonempty local path')
     library = (base / Path(value).expanduser()).resolve() if value is not None else None
     batch = config.get('sample-size', 3000)
-    if library is not None and (isinstance(batch, bool) or not isinstance(batch, int) or batch < 1):
-        raise ValueError('sample-size must be a positive integer for combichem')
+    if library is not None:
+        _require_positive_int(batch, 'sample-size', ' for combichem')
     maximum = config.get('sidechain-max-heavy-atoms')
-    if maximum is not None and (isinstance(maximum, bool) or not isinstance(maximum, int) or maximum < 1):
-        raise ValueError('sidechain-max-heavy-atoms must be a positive integer')
+    if maximum is not None:
+        _require_positive_int(maximum, 'sidechain-max-heavy-atoms')
     method = config.get('generation-method', 'combichem' if library is not None else 'reinvent4')
     if method not in ('reinvent4', 'combichem', 'crem'):
         raise ValueError('generation-method must be reinvent4, combichem or crem')
@@ -578,9 +599,7 @@ def generation_settings(config: dict[str, Any], base: Path) -> dict[str, Any]:
             raise ValueError('CReM generation does not use sidechain-library')
         if not config.get('reference-mcs'):
             raise ValueError('CReM generation requires reference-mcs with attachment points')
-        count = config.get('elite-count', 30)
-        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-            raise ValueError('CReM elite-count must be a positive integer')
+        _require_positive_int(config.get('elite-count', 30), 'CReM elite-count')
         section = config.get('combichem-3d', {})
         if not isinstance(section, dict) or section.get('generation-backend', 'crem') != 'crem':
             raise ValueError('CReM pipeline requires a CReM combichem-3d table')
@@ -612,40 +631,31 @@ def log_level(config: dict[str, Any]) -> int:
 
 
 def amber_settings(config: dict[str, Any], base: Path) -> dict[str, Any]:
-    use_slurm = config.get('use-slurm', False)
-    if not isinstance(use_slurm, bool):
-        raise ValueError('use-slurm must be a boolean')
+    use_slurm = _require_bool(config.get('use-slurm', False), 'use-slurm')
     for key in ('amber_gbsa', 'amber-gbsa', 'amber-gbsa-enabled', 'prime-gbsa'):
-        if key in config and not isinstance(config[key], bool):
-            raise ValueError(f'{key} must be a boolean')
+        if key in config:
+            _require_bool(config[key], key)
     switches = [config[key] for key in ('amber_gbsa', 'amber-gbsa', 'amber-gbsa-enabled') if key in config]
     if switches and any(value != switches[0] for value in switches):
         raise ValueError('amber_gbsa, amber-gbsa and amber-gbsa-enabled must agree')
     enabled = switches[0] if switches else False
-    prime_count = config.get('prime-gbsa-input-count', 50)
-    if isinstance(prime_count, bool) or not isinstance(prime_count, int) or prime_count < 1:
-        raise ValueError('prime-gbsa-input-count must be a positive integer')
+    prime_count = _require_positive_int(config.get('prime-gbsa-input-count', 50), 'prime-gbsa-input-count')
     settings = {'amber_gbsa_enabled': enabled, 'prime_gbsa_enabled': config.get('prime-gbsa', False),
                 'prime_gbsa_input_count': prime_count,
                 'use_slurm': use_slurm}
-    time_limit = config.get('amber-slurm-time-limit', 3600)
-    if isinstance(time_limit, bool) or not isinstance(time_limit, int) or time_limit < 1:
-        raise ValueError('amber-slurm-time-limit must be a positive integer in seconds')
+    time_limit = _require_positive_int(
+        config.get('amber-slurm-time-limit', 3600), 'amber-slurm-time-limit', ' in seconds'
+    )
     # Preparation and GBSA need time beyond the separate 600s minimization
     # deadline. Older TOMLs often specify 600s for the entire allocation.
     hours, remainder = divmod(max(time_limit, 3600), 3600)
     minutes, seconds = divmod(remainder, 60)
     settings['amber_slurm_time_limit'] = f'{hours:02d}:{minutes:02d}:{seconds:02d}'
     for key, default in [('amber-cpus', 128)]:
-        value = config.get(key, default)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ValueError(f'{key} must be a positive integer')
-        settings[key.replace('-', '_')] = value
+        settings[key.replace('-', '_')] = _require_positive_int(config.get(key, default), key)
     for key in ('amber-input-count', 'amber-keep-count'):
         if key in config:
-            value = config[key]
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError(f'{key} must be a positive integer')
+            _require_positive_int(config[key], key)
     if ('amber-input-count' in config and 'amber-keep-count' in config
             and config['amber-input-count'] != config['amber-keep-count']):
         raise ValueError('amber-input-count and legacy amber-keep-count must agree')
@@ -712,16 +722,12 @@ def amber_settings(config: dict[str, Any], base: Path) -> dict[str, Any]:
 
 def debug_settings(config: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any]:
     """Scale population limits once at load time; preserve runtime/scientific knobs."""
-    enabled = config.get('debug', False)
-    if not isinstance(enabled, bool):
-        raise ValueError('debug must be a boolean')
+    enabled = _require_bool(config.get('debug', False), 'debug')
     settings['debug'] = enabled
     if enabled:
         for key in ('sample_size', 'target_count', 'amber_keep_count',
                     'prime_gbsa_input_count', 'prime_gbsa_elite_count', 'fep_input_count'):
-            value = settings[key]
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError(f'{key.replace("_", "-")} must be a positive integer')
+            value = _require_positive_int(settings[key], key.replace('_', '-'))
             settings[key] = max(1, value // 10)
     return settings
 
@@ -749,25 +755,20 @@ def glide_local_settings(config: dict[str, Any]) -> dict[str, Any]:
         raise ValueError('glide_local and glide-local disagree')
     if any(key in config and not isinstance(config[key], bool) for key in ('glide_local', 'glide-local')):
         raise ValueError('glide_local must be a boolean')
-    host = config.get('glide-local-host', 'primer')
-    if (not isinstance(host, str) or not host or host.startswith('-') or ':' in host
-            or any(c.isspace() for c in host)):
-        raise ValueError('Invalid glide-local-host')
+    host = _require_ssh_host_entry(config.get('glide-local-host', 'primer'), 'glide-local-host')
     result = dict(glide_local=enabled, glide_local_host=host)
     for key, default in [('work-dir', '/home1/prime_share'),
                          ('schrodinger', '/home/schrodinger/default')]:
-        value = config.get('glide-local-'+key, default)
-        if not isinstance(value, str) or not value.startswith('/') or any(c in value for c in '\n\r'):
-            raise ValueError('glide-local-'+key+' must be an absolute remote/shared path')
-        result['glide_local_'+key.replace('-', '_')] = value
+        name = 'glide-local-' + key
+        result['glide_local_'+key.replace('-', '_')] = _require_absolute_unix_path(
+            config.get(name, default), name, 'an absolute remote/shared path'
+        )
     return result
 
 
 def schrodinger_stage_hosts(config: dict[str, Any]) -> dict[str, str]:
     """Route new preparation/docking jobs; saved native commands stay pinned."""
-    slurm = config.get('use-slurm', False)
-    if not isinstance(slurm, bool):
-        raise ValueError('use-slurm must be a boolean')
+    slurm = _require_bool(config.get('use-slurm', False), 'use-slurm')
     settings = {}
     for stage in ('ligprep', 'glide'):
         key = stage + '-host'
@@ -788,8 +789,7 @@ def schrodinger_cpu_settings(config: dict[str, Any]) -> dict[str, int | None]:
         key = f"{stage.replace('_', '-')}-cpus"
         value = config.get(key)
         if value is not None:
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError(f"{key} must be a positive integer")
+            _require_positive_int(value, key)
             if len(stage_hosts.get(stage + "_host", str(config["host"])).split()) != 1:
                 raise ValueError(f"{key} requires a single compute host")
         settings[key.replace("-", "_")] = value
@@ -954,17 +954,11 @@ def glide_group_resources(host, cpus, counts, reserved=(), *, priority_order=Fal
 
 
 def aizynth_process_count(config: dict[str, Any]) -> int:
-    value = config.get("aizynth-nproc", 8)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ValueError("aizynth-nproc must be a positive integer")
-    return value
+    return _require_positive_int(config.get("aizynth-nproc", 8), "aizynth-nproc")
 
 
 def sa_score_process_count(config: dict[str, Any]) -> int:
-    value = config.get('sa-score-cpus', 1)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ValueError('sa-score-cpus must be a positive integer')
-    return value
+    return _require_positive_int(config.get('sa-score-cpus', 1), 'sa-score-cpus')
 
 
 def sa_accepted_ratio(config: dict[str, Any]) -> float:
@@ -976,12 +970,8 @@ def sa_accepted_ratio(config: dict[str, Any]) -> float:
 
 
 def fep_settings(config: dict[str, Any]) -> dict[str, Any]:
-    enabled = config.get('fep-enabled', False)
-    count = config.get('fep-input-count', 20)
-    if not isinstance(enabled, bool):
-        raise ValueError('fep-enabled must be a boolean')
-    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-        raise ValueError('fep-input-count must be a positive integer')
+    enabled = _require_bool(config.get('fep-enabled', False), 'fep-enabled')
+    count = _require_positive_int(config.get('fep-input-count', 20), 'fep-input-count')
     return {'fep_enabled': enabled, 'fep_input_count': count}
 
 
@@ -995,10 +985,7 @@ def elite_mcs(config: dict[str, Any]) -> str | None:
 
 
 def elite_mcs_fixed(config: dict[str, Any]) -> bool:
-    value = config.get('elite-mcs-fixed', False)
-    if not isinstance(value, bool):
-        raise ValueError('elite-mcs-fixed must be a boolean')
-    return value
+    return _require_bool(config.get('elite-mcs-fixed', False), 'elite-mcs-fixed')
 
 
 def prime_gbsa_license_retry_settings(config: dict[str, Any]) -> dict[str, int]:
@@ -1043,15 +1030,8 @@ def submission_installation(config: dict[str, Any], base: Path) -> Path | None:
     return (base / path).resolve()
 
 
-def load_project_toml(path: str | Path) -> dict[str, Any]:
-    filename = Path(path).expanduser().resolve()
-
-    with filename.open("rb") as f:
-        config = tomllib.load(f)
-
-    from graft.config import generation_settings
-    generation = generation_settings(config, filename.parent)
-
+def _validate_required_project_keys(config: dict[str, Any], method: str) -> None:
+    """Validate required top-level TOML keys for the selected generation method."""
     required = [
         "dock-grid",
         "reference-pose",
@@ -1060,7 +1040,7 @@ def load_project_toml(path: str | Path) -> dict[str, Any]:
         "max-iteration",
         "host",
     ]
-    if generation['generation_method'] == 'reinvent4':
+    if method == 'reinvent4':
         required += ['libinvent-prior', 'sample-size']
 
     missing = [key for key in required if key not in config]
@@ -1069,26 +1049,25 @@ def load_project_toml(path: str | Path) -> dict[str, Any]:
             "Missing required TOML key(s): " + ", ".join(missing)
         )
 
-    base = filename.parent
-    from graft.config import remote_reinvent_settings, remote_aizynth_settings, aizynth_process_count, sa_score_process_count, sa_accepted_ratio, elite_mcs, elite_mcs_fixed
-    remote_reinvent = (remote_reinvent_settings(config)
-                       if generation['generation_method'] == 'reinvent4' else None)
-    remote_aizynth = remote_aizynth_settings(config)
 
-    def resolve_path(value):
-        path = Path(value).expanduser()
-        if not path.is_absolute():
-            path = base / path
-        return path.resolve()
-
+def _validated_project_name(config: dict[str, Any], filename: Path) -> str:
+    """Return the trimmed project name or raise when empty."""
     project = str(config.get("project", filename.stem)).strip()
     if not project:
         raise RuntimeError("TOML 'project' must not be empty.")
+    return project
 
+
+def _resolve_aizynth_inputs(
+    config: dict[str, Any],
+    base: Path,
+    remote_aizynth: dict[str, str] | None,
+) -> tuple[bool, Path | None, str]:
+    """Validate and resolve synthetic-feasibility configuration inputs."""
     synthetic_enabled = bool(config.get("synthetic-feasibility-enabled", True))
     aizynth_config = (
         (Path(config["aizynth-config"]) if remote_aizynth
-         else resolve_path(config["aizynth-config"]))
+         else _resolve_local_path(base, config["aizynth-config"]))
         if config.get("aizynth-config")
         else None
     )
@@ -1099,11 +1078,123 @@ def load_project_toml(path: str | Path) -> dict[str, Any]:
         )
     if not aizynth_cli:
         raise RuntimeError("'aizynth-cli' must not be empty.")
+    return synthetic_enabled, aizynth_config, aizynth_cli
 
-    output = resolve_path(config["out-dir"])
+
+def _project_run_and_path_fields(
+    config: dict[str, Any],
+    base: Path,
+    output: Path,
+    project: str,
+    generation: dict[str, Any],
+    remote_reinvent: dict[str, Any] | None,
+    elite_mcs_fn: Any,
+    elite_mcs_fixed_fn: Any,
+) -> dict[str, Any]:
+    """Build core path, generator, and run-limit fields in evaluation order."""
+    return {
+        "project": project,
+        "db_path": output / f"{project}.sqlite",
+        "libinvent_prior": ((Path(config["libinvent-prior"]) if remote_reinvent
+                             else _resolve_local_path(base, config["libinvent-prior"]))
+                            if generation['generation_method'] == 'reinvent4' else None),
+        "remote_reinvent": remote_reinvent,
+        "grid": _resolve_local_path(base, config["dock-grid"]),
+        "reference_poses": _resolve_local_path(base, config["reference-pose"]),
+        "mcs_smarts": config.get("reference-mcs"),
+        "elite_mcs_smarts": elite_mcs_fn(config),
+        "elite_mcs_fixed": elite_mcs_fixed_fn(config),
+        "output": output,
+        "sample_size": generation['sample_size'],
+        "target_count": int(config["target-count"]),
+        "max_iteration": int(config["max-iteration"]),
+        "host": str(config["host"]),
+        "tail_timeout": int(config.get("tail-timeout", 300)),
+    }
+
+
+def _docking_and_elite_fields(
+    config: dict[str, Any],
+    glide_job_timeout_fn: Any,
+    schrodinger_stage_hosts_fn: Any,
+    prime_gbsa_flexdist_fn: Any,
+    fep_settings_fn: Any,
+) -> dict[str, Any]:
+    """Build docking timeout/queue, elite selection, Prime, and FEP fields."""
+    return {
+        "glide_job_timeout": glide_job_timeout_fn(config),
+        "glide_shared_queue": bool(config.get('glide-cpus') or all(
+            re.fullmatch(r'[^:]+:[1-9][0-9]*', entry) for entry in
+            schrodinger_stage_hosts_fn(config)['glide_host'].split())),
+        "elite_count": int(config.get("elite-count", 30)),
+        "elite_best_count": int(config.get("elite-best-count", 10)),
+        "elite_diverse_count": int(config.get("elite-diverse-count", 20)),
+        "elite_candidate_pool": int(config.get("elite-candidate-pool", 200)),
+        "elite_tl_epochs": int(config.get("elite-tl-epochs", 3)),
+        "prime_gbsa_elite_count": int(config.get("prime-gbsa-elite-count", 10)),
+        "prime_gbsa_flexdist": prime_gbsa_flexdist_fn(config),
+        **fep_settings_fn(config),
+    }
+
+
+def _chemistry_and_ligprep_fields(
+    config: dict[str, Any],
+    base: Path,
+    synthetic_enabled: bool,
+    aizynth_config: Path | None,
+    aizynth_cli: str,
+    remote_aizynth: dict[str, str] | None,
+    aizynth_process_count_fn: Any,
+    sa_score_process_count_fn: Any,
+    sa_accepted_ratio_fn: Any,
+) -> dict[str, Any]:
+    """Build synthetic-feasibility, receptor, and LigPrep parameter fields."""
+    return {
+        "synthetic_feasibility_enabled": synthetic_enabled,
+        "aizynth_config": aizynth_config,
+        "aizynth_cli": aizynth_cli,
+        "aizynth_nproc": aizynth_process_count_fn(config),
+        "sa_score_cpus": sa_score_process_count_fn(config),
+        "sa_accepted_ratio": sa_accepted_ratio_fn(config),
+        "remote_aizynth": remote_aizynth,
+        "prime_gbsa_receptor": (
+            _resolve_local_path(base, config["prime-gbsa-receptor"])
+            if config.get("prime-gbsa-receptor")
+            else None
+        ),
+        "ligprep_ph": float(config.get("ligprep-ph", 7.4)),
+        "ligprep_pht": float(config.get("ligprep-pht", 1.0)),
+        "ligprep_max_states": int(config.get("ligprep-max-states", 2)),
+        "ligprep_max_stereo": int(config.get("ligprep-max-stereo", 1)),
+        "ligprep_ring_confs": int(config.get("ligprep-ring-confs", 1)),
+    }
+
+
+def load_project_toml(path: str | Path) -> dict[str, Any]:
+    filename = Path(path).expanduser().resolve()
+
+    with filename.open("rb") as f:
+        config = tomllib.load(f)
+
+    from graft.config import generation_settings
+    generation = generation_settings(config, filename.parent)
+    _validate_required_project_keys(config, generation['generation_method'])
+
+    base = filename.parent
+    from graft.config import remote_reinvent_settings, remote_aizynth_settings, aizynth_process_count, sa_score_process_count, sa_accepted_ratio, elite_mcs, elite_mcs_fixed
+    remote_reinvent = (remote_reinvent_settings(config)
+                       if generation['generation_method'] == 'reinvent4' else None)
+    remote_aizynth = remote_aizynth_settings(config)
+
+    project = _validated_project_name(config, filename)
+    synthetic_enabled, aizynth_config, aizynth_cli = _resolve_aizynth_inputs(
+        config, base, remote_aizynth
+    )
+
+    output = _resolve_local_path(base, config["out-dir"])
     from graft.config import prime_gbsa_license_retry_settings, schrodinger_cpu_settings, schrodinger_stage_hosts, glide_job_timeout, amber_settings, log_level, prime_gbsa_flexdist, fep_settings, debug_settings, distribution_settings, md_gbsa_settings
     from graft.config import prime_gbsa_local_settings, submission_installation, attraction_point_settings
-    return debug_settings(config, {
+    settings = {
         **attraction_point_settings(config),
         **glide_local_settings(config),
         **prime_gbsa_local_settings(config),
@@ -1118,53 +1209,18 @@ def load_project_toml(path: str | Path) -> dict[str, Any]:
         "schrodinger_license_servers": validate_license_servers(config.get('schrodinger-license-servers')),
         "submission_schrodinger": submission_installation(config, base),
         "log_level": log_level(config),
-        "project": project,
-        "db_path": output / f"{project}.sqlite",
-        "libinvent_prior": ((Path(config["libinvent-prior"]) if remote_reinvent
-                             else resolve_path(config["libinvent-prior"]))
-                            if generation['generation_method'] == 'reinvent4' else None),
-        "remote_reinvent": remote_reinvent,
-        "grid": resolve_path(config["dock-grid"]),
-        "reference_poses": resolve_path(config["reference-pose"]),
-        "mcs_smarts": config.get("reference-mcs"),
-        "elite_mcs_smarts": elite_mcs(config),
-        "elite_mcs_fixed": elite_mcs_fixed(config),
-        "output": output,
-        "sample_size": generation['sample_size'],
-        "target_count": int(config["target-count"]),
-        "max_iteration": int(config["max-iteration"]),
-        "host": str(config["host"]),
-        "tail_timeout": int(config.get("tail-timeout", 300)),
-        "glide_job_timeout": glide_job_timeout(config),
-        "glide_shared_queue": bool(config.get('glide-cpus') or all(
-            re.fullmatch(r'[^:]+:[1-9][0-9]*', entry) for entry in
-            schrodinger_stage_hosts(config)['glide_host'].split())),
-        "elite_count": int(config.get("elite-count", 30)),
-        "elite_best_count": int(config.get("elite-best-count", 10)),
-        "elite_diverse_count": int(config.get("elite-diverse-count", 20)),
-        "elite_candidate_pool": int(config.get("elite-candidate-pool", 200)),
-        "elite_tl_epochs": int(config.get("elite-tl-epochs", 3)),
-        "prime_gbsa_elite_count": int(config.get("prime-gbsa-elite-count", 10)),
-        "prime_gbsa_flexdist": prime_gbsa_flexdist(config),
-        **fep_settings(config),
-        "synthetic_feasibility_enabled": synthetic_enabled,
-        "aizynth_config": aizynth_config,
-        "aizynth_cli": aizynth_cli,
-        "aizynth_nproc": aizynth_process_count(config),
-        "sa_score_cpus": sa_score_process_count(config),
-        "sa_accepted_ratio": sa_accepted_ratio(config),
-        "remote_aizynth": remote_aizynth,
-        "prime_gbsa_receptor": (
-            resolve_path(config["prime-gbsa-receptor"])
-            if config.get("prime-gbsa-receptor")
-            else None
-        ),
-        "ligprep_ph": float(config.get("ligprep-ph", 7.4)),
-        "ligprep_pht": float(config.get("ligprep-pht", 1.0)),
-        "ligprep_max_states": int(config.get("ligprep-max-states", 2)),
-        "ligprep_max_stereo": int(config.get("ligprep-max-stereo", 1)),
-        "ligprep_ring_confs": int(config.get("ligprep-ring-confs", 1)),
-    })
+    }
+    settings.update(_project_run_and_path_fields(
+        config, base, output, project, generation, remote_reinvent, elite_mcs, elite_mcs_fixed,
+    ))
+    settings.update(_docking_and_elite_fields(
+        config, glide_job_timeout, schrodinger_stage_hosts, prime_gbsa_flexdist, fep_settings,
+    ))
+    settings.update(_chemistry_and_ligprep_fields(
+        config, base, synthetic_enabled, aizynth_config, aizynth_cli, remote_aizynth,
+        aizynth_process_count, sa_score_process_count, sa_accepted_ratio,
+    ))
+    return debug_settings(config, settings)
 
 
 

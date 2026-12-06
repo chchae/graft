@@ -8,8 +8,6 @@ import subprocess
 
 
 def dispatch(cfg, ns):
-    from graft.stages import combichem_3d as stage
-    from graft.stages.combichem_distributed import install, uninstall
     if cfg.get('worker-hosts') or cfg.get('execution-backend')=='slurm':
         # The main stage fingerprints chemistry and itself. Include the SSH
         # calculation adapter too, without changing legacy local manifests.
@@ -20,9 +18,6 @@ def dispatch(cfg, ns):
             name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
             for name in names
         }
-        install(stage)
-    else:
-        uninstall(stage)
     if cfg.get('execution-backend')=='slurm':
         from graft.stages.combichem_slurm import dispatch as slurm_dispatch
         return slurm_dispatch(cfg,ns)

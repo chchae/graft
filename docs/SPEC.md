@@ -1,5 +1,43 @@
 # Graft specification
 
+## Six reviewed refactoring boundaries (2026-12-06)
+
+**Confirmed user request:** implement all six reviewed refactoring steps. The
+implementation preserves existing scientific, scheduling, transaction and
+restart policies; these changes assign implementation ownership rather than
+introducing a new workflow or scientific protocol.
+
+1. Shared `completion` owns existing reference/native completion predicates and
+   iteration selection. Driver APIs delegate with current callback bindings;
+   stages call the shared owner directly. Amber's existing Glide-manifest gate
+   is owned by Glide recovery, retaining its original short circuits and order.
+2. Eighteen active core implementations move to reference, LibInvent training,
+   LigPrep flow and Glide I/O modules. Existing core signatures and dynamic
+   compatibility callbacks remain. Generated vendor helper files retain their
+   exact bytes/names and existing legacy runners remain supported.
+3. Pure log formatters own the existing compact Amber and Glide messages.
+   Work-start signals, verbosity, deduplication and timer protocols stay intact.
+4. Active backend selection passes explicit process targets/search/probe/MCS
+   callbacks instead of installing module-global scientific bindings. Legacy
+   install/uninstall APIs retain their characterized compatibility behavior.
+   Calculator receive/persist/finish and MD binding/coalescing decisions have
+   focused helpers; native readers, claims, durable drains and writer lifetimes
+   retain their previous order and behavior.
+5. Project TOML loading composes small path/assembly helpers and identical pure
+   validation predicates. Dict mutability, key/evaluation order, defaults,
+   aliases, exact errors and live MD re-reading are preserved.
+6. Persistence uses a narrow six-method late-bound legacy adapter; static
+   TypedDict/Protocol contracts document existing records without runtime
+   coercion or schema changes. Streaming generator/connection boundaries remain
+   in the facade. Tests target the implementation owner while retaining legacy
+   API and fork/recovery compatibility tests.
+
+The source guards remain enabled; implementation changes require preservation
+of the prior runtime for original-version recovery. New source locations are
+included in existing glob fences where applicable. Do not overwrite saved
+fingerprints, native job identities, claims or scientific results to adopt this
+refactor. Historical scheduling ambiguity and other uncertainty labels remain.
+
 ## LigPrep full CPU budget and four subjobs per core (2026-12-06)
 
 **Confirmed user request:** use all 384 CPU-partition cores for this EGFR

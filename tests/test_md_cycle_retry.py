@@ -1,4 +1,5 @@
 """One MD retry per cycle; mocks validate ownership/recovery, not MD energies."""
+from graft import completion
 import json
 from contextlib import nullcontext
 from pathlib import Path
@@ -125,7 +126,7 @@ def test_one_driver_invocation_waits_for_retry_before_finishing_and_exporting(pr
     from graft.stages import fep
     calls = []
     md_polls = []
-    monkeypatch.setattr(driver, 'external_completion_reason', lambda *a: None)
+    monkeypatch.setattr(completion, 'external_completion_reason', lambda *a: None)
     monkeypatch.setattr(md_gbsa, 'ssh', lambda *a, **kw: '{"status":"ready"}')
     def poll(config, action, root):
         cid = int(root.split('/CMPID_')[1].split('/')[0])

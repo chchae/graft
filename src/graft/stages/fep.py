@@ -110,7 +110,7 @@ def _run_stage(args, ns):
             or prime_gbsa_async.load_job(stage_in_iteration(directory, 'prime_gbsa')) is not None
             or ligprep_recovery.load_job(stage_in_iteration(directory, 'ligprep')) is not None):
         raise RuntimeError('FEP waiting for saved external submissions to retire')
-    from graft.driver import external_completion_reason
+    from graft.completion import external_completion_reason
     reason = external_completion_reason(args, iteration, 'glide')
     if reason:
         raise RuntimeError(f'FEP waiting: {reason}')

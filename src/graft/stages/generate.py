@@ -219,7 +219,7 @@ def _run_stage(args, requested_iteration):
                 return
             reason = database.generation_completion_reason(args, completed_iteration, args.prime_gbsa_elite_count)
             if reason is None and not getattr(args, 'prime_gbsa_enabled', True):
-                from graft.driver import external_completion_reason
+                from graft.completion import external_completion_reason
                 reason = (external_completion_reason(args, completed_iteration, 'glide')
                           or external_completion_reason(args, completed_iteration, 'prime_gbsa'))
             if reason is None and database.md_gbsa_selection(args.db_path,completed_iteration) is not None:

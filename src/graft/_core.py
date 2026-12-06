@@ -17,6 +17,9 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 from types import SimpleNamespace
+import sys
+
+_compatibility_core = sys.modules[__name__]
 
 from rdkit import Chem, DataStructs
 from rdkit.Chem import rdFingerprintGenerator, rdFMCS
@@ -143,227 +146,15 @@ def _first_float_property(mol, names):
     return None
 
 
-def import_reference_poses_to_sqlite(
-    db_path,
-    reference_poses,
-    schrodinger,
-    sa_score_cpus=1,
-):
+def import_reference_poses_to_sqlite(db_path, reference_poses, schrodinger, sa_score_cpus=1):
     """Create the SQLite DB and load iteration=0 from the reference MAEGZ."""
-    from graft import database as _database_queries
-
-    structconvert = schrodinger / "utilities" / "structconvert"
-    if not structconvert.exists():
-        raise FileNotFoundError(
-            f"Schrodinger structconvert not found: {structconvert}"
-        )
-
-    # Convert the multi-structure MAEGZ once. RDKit then supplies canonical
-    # isomeric SMILES without adding a Schrodinger-Python dependency to the
-    # main reinvent4 environment.
-    with tempfile.TemporaryDirectory(prefix="novamol_ref_") as tmpdir:
-        sdf_file = Path(tmpdir) / "references.sdf"
-
-        run_command(
-            [
-                structconvert,
-                reference_poses,
-                sdf_file,
-            ],
-            log_dir=Path(db_path).parent,
-        )
-
-        supplier = Chem.SDMolSupplier(
-            str(sdf_file),
-            removeHs=False,
-        )
-
-        references = []
-        seen_names = set()
-        has_reference_cache = False
-        annotated_scores = dict(amber=0, prime=0, md=0)
-
-        for index, mol in enumerate(supplier, start=1):
-            if mol is None:
-                print(f"WARNING: failed to read reference structure #{index}")
-                continue
-
-            # Defensive guard in case a poseviewer-like receptor CT entered
-            # the input unexpectedly.
-            if mol.GetNumHeavyAtoms() > 200:
-                print(
-                    f"Skipping reference structure #{index}: "
-                    f"{mol.GetNumHeavyAtoms()} heavy atoms"
-                )
-                continue
-
-            name = (
-                mol.GetProp("_Name").strip()
-                if mol.HasProp("_Name")
-                else ""
-            )
-            if not name:
-                name = f"REF_{index:04d}"
-
-            if name in seen_names:
-                raise RuntimeError(
-                    f"Duplicate reference title in {reference_poses}: {name}"
-                )
-            seen_names.add(name)
-            has_reference_cache |= mol.HasProp('s_graft_reference_scores')
-            for stage in annotated_scores:
-                value = _first_float_property(mol, [f'r_graft_{stage}_gbsa_score'])
-                annotated_scores[stage] += value is not None and math.isfinite(value)
-
-            smiles = Chem.MolToSmiles(
-                Chem.RemoveHs(mol),
-                canonical=True,
-                isomericSmiles=True,
-            )
-
-            docking_score = _first_float_property(
-                mol,
-                ["r_i_docking_score", "docking_score"],
-            )
-            dg_exp = _first_float_property(
-                mol,
-                [r"r_csv_dG\_exp", "r_csv_dG_exp", "dG_exp", "r_user_dG_exp", "r_i_dG_exp"],
-            )
-
-            prime_gbsa_score = _first_float_property(mol, [
-                'r_graft_prime_gbsa_score',
-                'r_psp_MMGBSA_dG_Bind', 'r_psp_MMGBSA_dG_Bind(NS)', 'prime_gbsa_score',
-            ])
-            if prime_gbsa_score is not None and not math.isfinite(prime_gbsa_score):
-                prime_gbsa_score = None
-            amber_gbsa_score = _first_float_property(mol, ['r_graft_amber_gbsa_score', 'amber_gbsa_score'])
-            md_gbsa_score = _first_float_property(mol, ['r_graft_md_gbsa_score', 'md_gbsa_score'])
-            amber_gbsa_score = amber_gbsa_score if amber_gbsa_score is not None and math.isfinite(amber_gbsa_score) else None
-            md_gbsa_score = md_gbsa_score if md_gbsa_score is not None and math.isfinite(md_gbsa_score) else None
-            references.append(
-                (name, smiles, 0, dg_exp, docking_score, prime_gbsa_score, amber_gbsa_score, md_gbsa_score)
-            )
-
-    if not references:
-        raise RuntimeError(
-            f"No ligand references were read from {reference_poses}"
-        )
-
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-
-    conn = open_sqlite(db_path)
-    try:
-        _database_queries._legacy_enable_foreign_keys(conn)
-        create_sqlite_schema(conn)
-        ensure_schema_columns(conn)
-        from graft.database import insert_reference_compounds
-        insert_reference_compounds(conn, references)
-        if has_reference_cache:
-            from graft.database import mark_reference_cache_import
-            mark_reference_cache_import(conn)
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        conn.close()
-        raise
-    else:
-        conn.close()
-
-    from graft.chemistry.descriptors import store_reference_descriptors
-    store_reference_descriptors(db_path, sa_score_cpus)
-
-    print()
-    print("SQLite project database initialized")
-    print("-" * 70)
-    print(f"Database            : {db_path}")
-    print(f"Reference poses     : {reference_poses}")
-    print(f"References inserted : {len(references)}")
-    print("Annotated GBSA scores: " + ", ".join(
-        f"{stage}={count}" for stage, count in annotated_scores.items()
-    ))
-    print("Reference score cache: " + (
-        "present; validating provenance and ensembles before reuse"
-        if has_reference_cache else
-        "absent; scalar scores imported when present; no validated MD ensemble cache"
-    ), flush=True)
-    return bool(has_reference_cache)
+    from graft.reference_flow import import_reference_poses_to_sqlite as implementation
+    return implementation(db_path, reference_poses, schrodinger, sa_score_cpus, _legacy=_compatibility_core)
 
 
-def initialize_project_database(
-    db_path,
-    reference_poses,
-    schrodinger,
-    sa_score_cpus=1,
-):
-    from graft import database as _database_queries
-    db_path = Path(db_path).resolve()
-
-    # --------------------------------------------------------
-    # Existing SQLite file: validate schema before using it.
-    # A previous interrupted initialization may have left an
-    # empty SQLite file without the compound table.
-    # --------------------------------------------------------
-    if db_path.exists():
-        conn = open_sqlite(db_path)
-        try:
-            _database_queries._legacy_enable_foreign_keys(conn)
-
-            table_exists = _database_queries._legacy_has_compound_table(conn).fetchone() is not None
-
-            if table_exists:
-                row = _database_queries._legacy_reference_count(conn).fetchone()
-                reference_count = row[0] if row is not None else 0
-                total_count = _database_queries._legacy_compound_count(conn).fetchone()[0]
-            else:
-                reference_count = 0
-                total_count = 0
-        finally:
-            conn.close()
-
-        if table_exists and reference_count > 0:
-            with open_sqlite(db_path) as conn:
-                ensure_schema_columns(conn)
-
-            from graft.chemistry.descriptors import store_reference_descriptors
-            store_reference_descriptors(db_path, sa_score_cpus)
-
-            print()
-            print("Using existing SQLite project database")
-            print("-" * 70)
-            print(f"Database            : {db_path}")
-            print(f"Reference compounds : {reference_count}")
-            from graft.database import reference_cache_import_pending
-            return reference_cache_import_pending(db_path)
-
-        if not table_exists:
-            print()
-            print("Existing SQLite file has no compound table")
-            print("-" * 70)
-            print(f"Database            : {db_path}")
-            print("Initializing schema and reference compounds...")
-        else:
-            if total_count:
-                raise RuntimeError(
-                    "Existing SQLite database contains compounds but no "
-                    "iteration=0 references; refusing to discard existing data."
-                )
-            print()
-            print("Existing SQLite database has no iteration=0 references")
-            print("-" * 70)
-            print(f"Database            : {db_path}")
-            print("Importing reference compounds...")
-
-    # --------------------------------------------------------
-    # New DB, empty SQLite file, or incomplete DB.
-    # import_reference_poses_to_sqlite() creates the schema and
-    # inserts iteration=0 reference ligands.
-    # --------------------------------------------------------
-    return import_reference_poses_to_sqlite(
-        db_path,
-        reference_poses,
-        schrodinger,
-        sa_score_cpus=sa_score_cpus,
-    )
+def initialize_project_database(db_path, reference_poses, schrodinger, sa_score_cpus=1):
+    from graft.reference_flow import initialize_project_database as implementation
+    return implementation(db_path, reference_poses, schrodinger, sa_score_cpus, _legacy=_compatibility_core)
 
 from graft.chemistry.fingerprints import create_morgan_generator as _create_morgan_generator
 
@@ -434,42 +225,8 @@ def determine_start_iteration(db_path: str | Path) -> int:
 
 
 def get_reference_compounds(db_path):
-    from graft import database as _database_queries
-    references = []
-
-    with db_connect(db_path) as conn:
-        with conn.cursor() as cur:
-            _database_queries._legacy_reference_pose_rows(cur)
-            rows = cur.fetchall()
-
-    for compound_id, name, smiles, docking_score, dg_exp in rows:
-        mol = Chem.MolFromSmiles(smiles)
-
-        if mol is None:
-            print(
-                f"WARNING: invalid reference SMILES "
-                f"id={compound_id}, name={name}"
-            )
-            continue
-
-        references.append(
-            {
-                "id": compound_id,
-                "name": name,
-                "smiles": smiles,
-                "mol": mol,
-                "fp": FP_GENERATOR.GetFingerprint(mol),
-                "docking_score": docking_score,
-                "dG_exp": dg_exp,
-            }
-        )
-
-    if not references:
-        raise RuntimeError(
-            "No iteration=0 reference compounds."
-        )
-
-    return references
+    from graft.reference_flow import get_reference_compounds as implementation
+    return implementation(db_path, _legacy=_compatibility_core)
 
 
 # Legacy helper retained for compatibility with older runs.
@@ -477,51 +234,8 @@ def get_reference_compounds(db_path):
 # reference selection; each generated compound is assigned its nearest
 # iteration=0 reference by Morgan/Tanimoto similarity.
 def select_reference_by_known_mcs(references, mcs_smarts, energy_field):
-    pattern = Chem.MolFromSmarts(mcs_smarts)
-    if pattern is None:
-        raise ValueError(f"Invalid MCS SMARTS: {mcs_smarts}")
-
-    candidates = [
-        ref for ref in references
-        if ref["mol"].HasSubstructMatch(pattern)
-    ]
-
-    if not candidates:
-        raise RuntimeError(
-            "No iteration=0 reference contains the supplied MCS SMARTS."
-        )
-
-    chosen_field = energy_field
-    if chosen_field == "auto":
-        if any(ref["docking_score"] is not None for ref in candidates):
-            chosen_field = "docking_score"
-        elif any(ref["dG_exp"] is not None for ref in candidates):
-            chosen_field = "dG_exp"
-        else:
-            raise RuntimeError(
-                "MCS-matching reference ligands have neither docking_score nor dG_exp."
-            )
-
-    scored = [ref for ref in candidates if ref[chosen_field] is not None]
-    if not scored:
-        raise RuntimeError(
-            f"No MCS-matching reference has a value for {chosen_field}."
-        )
-
-    best_ref = min(scored, key=lambda ref: ref[chosen_field])
-
-    print()
-    print("Known-MCS reference selection")
-    print("-" * 70)
-    print(f"MCS SMARTS          : {mcs_smarts}")
-    from graft.chemistry.scaffold import mcs_readable_smarts
-    print(f"MCS SMARTS readable : {mcs_readable_smarts(mcs_smarts)}")
-    print(f"Matching references : {len(candidates)}")
-    print(f"Energy field        : {chosen_field}")
-    print(f"Selected reference  : {best_ref['id']} ({best_ref['name']})")
-    print(f"Reference value     : {best_ref[chosen_field]}")
-
-    return best_ref, pattern, chosen_field
+    from graft.reference_flow import select_reference_by_known_mcs as implementation
+    return implementation(references, mcs_smarts, energy_field, _legacy=_compatibility_core)
 
 
 def assign_reference_compounds(iteration, args):
@@ -542,161 +256,8 @@ def assign_reference_compounds(iteration, args):
         similar_to -> selected iteration=0 reference id
         similarity -> Tanimoto similarity to that reference
     """
-    from graft import database as _database_queries
-
-    from graft.database import validate_crem_parent_assignments
-    if validate_crem_parent_assignments(args.db_path, iteration):
-        print(f'Iteration {iteration}: using frozen generation-parent elite docking poses/MCS for Glide.', flush=True)
-        return
-    references = get_reference_compounds(args.db_path)
-
-    # --------------------------------------------------------
-    # Restrict reference-pose candidates to structures that can
-    # support the current constrained-docking core.
-    # --------------------------------------------------------
-    candidate_references = references
-
-    if args.mcs_smarts is not None:
-        pattern = Chem.MolFromSmarts(
-            args.mcs_smarts
-        )
-
-        if pattern is None:
-            raise ValueError(
-                f"Invalid MCS SMARTS: {args.mcs_smarts}"
-            )
-
-        compatible = [
-            ref
-            for ref in references
-            if ref["mol"].HasSubstructMatch(
-                pattern,
-                useChirality=False,
-            )
-        ]
-
-        if compatible:
-            candidate_references = compatible
-
-            excluded = len(references) - len(compatible)
-
-            print()
-            print("Reference-pose candidate set")
-            print("-" * 70)
-            print(
-                f"iteration=0 references : {len(references)}"
-            )
-            print(
-                f"MCS-compatible         : {len(compatible)}"
-            )
-
-            if excluded:
-                print(
-                    f"Excluded               : {excluded}"
-                )
-        else:
-            # Do not silently proceed with an empty reference set:
-            # constrained docking would fail later anyway.
-            raise RuntimeError(
-                "None of the iteration=0 reference ligands match "
-                "the current MCS/core SMARTS."
-            )
-
-    reference_fps = [
-        ref["fp"]
-        for ref in candidate_references
-    ]
-
-    assigned = 0
-    invalid = 0
-    similarity_values = []
-
-    with db_connect(args.db_path) as conn:
-        with conn.cursor() as cur:
-            _database_queries._legacy_unscored_assignment_rows(cur, (iteration,))
-
-            compounds = cur.fetchall()
-
-            for compound_id, smiles in compounds:
-                mol = Chem.MolFromSmiles(
-                    smiles
-                )
-
-                if mol is None:
-                    print(
-                        f"WARNING: invalid SMILES "
-                        f"id={compound_id}"
-                    )
-
-                    _database_queries._legacy_clear_reference_assignment(cur, (compound_id,))
-
-                    invalid += 1
-                    continue
-
-                query_fp = (
-                    FP_GENERATOR.GetFingerprint(
-                        mol
-                    )
-                )
-
-                similarities = (
-                    DataStructs.BulkTanimotoSimilarity(
-                        query_fp,
-                        reference_fps,
-                    )
-                )
-
-                best_idx = max(
-                    range(len(similarities)),
-                    key=similarities.__getitem__,
-                )
-
-                best_ref = (
-                    candidate_references[
-                        best_idx
-                    ]
-                )
-
-                similarity = float(
-                    similarities[best_idx]
-                )
-
-                _database_queries._legacy_store_reference_assignment(cur, (
-                        best_ref["id"],
-                        similarity,
-                        compound_id,
-                    ))
-
-                assigned += 1
-                similarity_values.append(
-                    similarity
-                )
-
-    print()
-    print("Nearest-reference assignment")
-    print("-" * 70)
-    print(
-        f"Compounds assigned     : {assigned}"
-    )
-    print(
-        f"Invalid/unassigned     : {invalid}"
-    )
-
-    if similarity_values:
-        print(
-            f"Similarity min         : "
-            f"{min(similarity_values):.3f}"
-        )
-        print(
-            f"Similarity mean        : "
-            f"{sum(similarity_values) / len(similarity_values):.3f}"
-        )
-        print(
-            f"Similarity max         : "
-            f"{max(similarity_values):.3f}"
-        )
-
-    return assigned
+    from graft.reference_flow import assign_reference_compounds as implementation
+    return implementation(iteration, args, _legacy=_compatibility_core)
 
 
 
@@ -706,64 +267,8 @@ class MCSSearchTimeoutError(RuntimeError):
 
 def infer_mcs_smarts_from_iteration0(references, timeout=60):
     """Infer an MCS shared by all supplied ligands (references or elites)."""
-    mols = [Chem.RemoveHs(Chem.Mol(ref["mol"])) for ref in references]
-
-    if len(mols) < 2:
-        raise RuntimeError(
-            "At least two input ligands are required "
-            "for automatic MCS extraction."
-        )
-
-    parameters = rdFMCS.MCSParameters()
-    parameters.MaximizeBonds = True
-    parameters.Threshold = 1.0
-    parameters.Timeout = timeout
-    parameters.Verbose = False
-    parameters.AtomTyper = rdFMCS.AtomCompare.CompareElements
-    parameters.BondTyper = rdFMCS.BondCompare.CompareOrder
-    parameters.AtomCompareParameters.MatchValences = False
-    parameters.AtomCompareParameters.RingMatchesRingOnly = True
-    parameters.BondCompareParameters.RingMatchesRingOnly = True
-    # The FindMCS completeRingsOnly keyword applies to bonds only. Also
-    # require complete rings for atoms, or a lone substituent-ring atom can
-    # enter the core and become a non-ring aromatic atom during templating.
-    parameters.AtomCompareParameters.CompleteRingsOnly = True
-    parameters.BondCompareParameters.CompleteRingsOnly = True
-    result = rdFMCS.FindMCS(mols, parameters)
-
-    if result.canceled:
-        raise MCSSearchTimeoutError(
-            f"RDKit MCS search timed out after {timeout} seconds for {len(mols)} ligands. "
-            "Increase mcs-timeout in the project TOML. "
-            "For an explicit generation core, use elite-mcs / --elite-mcs."
-        )
-
-    if not result.smartsString:
-        raise RuntimeError(
-            "Unable to determine an MCS from iteration=0 ligands."
-        )
-
-    query = Chem.MolFromSmarts(result.smartsString)
-
-    if query is None or query.GetNumHeavyAtoms() == 0:
-        raise RuntimeError(
-            "RDKit returned an invalid/empty MCS SMARTS."
-        )
-
-    print()
-    print("Automatic MCS extraction")
-    print("-" * 70)
-    print(f"Reference ligands   : {len(mols)}")
-    print(f"MCS atoms           : {result.numAtoms}")
-    print(f"MCS bonds           : {result.numBonds}")
-    print(f"MCS SMARTS          : {result.smartsString}")
-    from graft.chemistry.scaffold import mcs_display_summary, mcs_readable_smarts
-    print(f"MCS SMARTS readable : {mcs_readable_smarts(result.smartsString)}")
-    summary = mcs_display_summary(result.smartsString)
-    print(f"MCS SMARTS summary  : {summary}")
-    print(f"MCS summary readable: {mcs_readable_smarts(summary)}")
-
-    return result.smartsString
+    from graft.reference_flow import infer_mcs_smarts_from_iteration0 as implementation
+    return implementation(references, timeout, _legacy=_compatibility_core)
 
 
 def get_first_core_match(mol, query):
@@ -789,261 +294,25 @@ class ExcessAttachmentSitesError(RuntimeError):
         self.count = count
 
 
-def determine_libinvent_attachment_sites(
-    references,
-    mcs_smarts,
-    override=None,
-    *,
-    all_sites=False,
-    reject_excess=False,
-):
+def determine_libinvent_attachment_sites(references, mcs_smarts, override=None, *, all_sites=False, reject_excess=False):
     """
     Identify the two MCS atoms most frequently connected to substituents
     outside the common core across the iteration=0 reference set.
     """
-    query = Chem.MolFromSmarts(mcs_smarts)
-
-    if query is None:
-        raise ValueError(f"Invalid MCS SMARTS: {mcs_smarts}")
-
-    n_query = query.GetNumAtoms()
-
-    if override is not None:
-        if len(override) != 2:
-            raise ValueError(
-                "--attachment-query-indices must contain exactly "
-                "two comma-separated indices."
-            )
-
-        sites = tuple(int(x) for x in override)
-
-        if (
-            sites[0] == sites[1]
-            or any(x < 0 or x >= n_query for x in sites)
-        ):
-            raise ValueError(
-                "Invalid --attachment-query-indices for this MCS."
-            )
-
-        return sites
-
-    counts = {
-        qidx: [0, 0]
-        for qidx in range(n_query)
-    }
-    max_external = {qidx: 0 for qidx in range(n_query)}
-
-    matched = 0
-
-    for ref in references:
-        mol, match = get_first_core_match(ref["mol"], query)
-
-        if match is None:
-            continue
-
-        matched += 1
-        core_atoms = set(match)
-
-        for qidx, mol_idx in enumerate(match):
-            atom = mol.GetAtomWithIdx(mol_idx)
-
-            external = [
-                nbr
-                for nbr in atom.GetNeighbors()
-                if (
-                    nbr.GetIdx() not in core_atoms
-                    and nbr.GetAtomicNum() > 1
-                )
-            ]
-
-            if external:
-                counts[qidx][0] += 1
-                counts[qidx][1] += len(external)
-                max_external[qidx] = max(max_external[qidx], len(external))
-
-    if matched != len(references):
-        raise RuntimeError(
-            f"The MCS matched only {matched}/{len(references)} "
-            "iteration=0 reference ligands."
-        )
-
-    candidates = [
-        (refs_count, bond_count, qidx)
-        for qidx, (refs_count, bond_count) in counts.items()
-        if refs_count > 0
-    ]
-
-    candidates.sort(
-        key=lambda x: (-x[0], -x[1], x[2])
-    )
-
-    boundary_count = sum(max_external[qidx] for _, _, qidx in candidates)
-    if reject_excess and boundary_count > 2:
-        raise ExcessAttachmentSitesError(mcs_smarts, boundary_count)
-
-    if all_sites and not candidates:
-        raise InsufficientAttachmentSitesError(
-            'No attachment positions were found around the automatic generation core.', mcs_smarts,
-        )
-    if not all_sites and len(candidates) < 2:
-        raise InsufficientAttachmentSitesError(
-            "Fewer than two variable positions were found around "
-            f"the MCS ({len(candidates)} found across {matched} input ligands). "
-            "LibInvent requires two attachment points. "
-            "For a new generation snapshot, set elite-mcs in the project TOML "
-            "to a smaller compatible core or a complete scaffold containing "
-            "[*:0] and [*:1]. It must retain the fixed docking core and support "
-            "elite decomposition. An unchanged elite-mcs already used in an "
-            "earlier snapshot is not reapplied in adaptive mode. "
-            "No scaffold was created; retrying unchanged inputs will not resolve this.",
-            mcs_smarts,
-        )
-
-    sites = (tuple(row[2] for row in candidates for _ in range(max_external[row[2]]))
-             if all_sites else (candidates[0][2], candidates[1][2]))
-
-    print()
-    print("Combichem attachment-site analysis" if all_sites else "LibInvent attachment-site analysis")
-    print("-" * 70)
-
-    for refs_count, bond_count, qidx in candidates:
-        print(
-            f"MCS atom {qidx:3d}: variable in "
-            f"{refs_count:3d}/{len(references)} references; "
-            f"external bonds={bond_count}"
-        )
-
-    if len(candidates) > 2 and not all_sites:
-        print(
-            "WARNING: more than two variable boundary positions "
-            f"were found; using MCS atoms {sites[0]} and {sites[1]}."
-        )
-
-    return sites
+    from graft.chemistry.libinvent_training import determine_libinvent_attachment_sites as implementation
+    return implementation(references, mcs_smarts, override, all_sites=all_sites, reject_excess=reject_excess, _legacy=_compatibility_core)
 
 
-def build_libinvent_scaffold(
-    references,
-    mcs_smarts,
-    attachment_sites,
-    *,
-    require_two=True,
-):
+def build_libinvent_scaffold(references, mcs_smarts, attachment_sites, *, require_two=True):
     """
     Build a concrete LibInvent scaffold with [*:0] and [*:1].
     Atom/bond types are taken from an iteration=0 reference pose.
     """
-    query = Chem.MolFromSmarts(mcs_smarts)
-
-    if query is None:
-        raise ValueError(f"Invalid MCS SMARTS: {mcs_smarts}")
-
-    template_mol = None
-    template_match = None
-    template_ref = None
-
-    for ref in references:
-        mol, match = get_first_core_match(ref["mol"], query)
-
-        if match is not None:
-            template_mol = mol
-            template_match = match
-            template_ref = ref
-            break
-
-    if template_mol is None:
-        raise RuntimeError(
-            "No reference molecule can provide a concrete MCS template."
-        )
-
-    rw = Chem.RWMol()
-    mol_to_query = {}
-    query_to_new = {}
-
-    for qidx, mol_idx in enumerate(template_match):
-        atom = Chem.Atom(template_mol.GetAtomWithIdx(mol_idx))
-        atom.SetAtomMapNum(0)
-        new_idx = rw.AddAtom(atom)
-        query_to_new[qidx] = new_idx
-        mol_to_query[mol_idx] = qidx
-
-    for bond in template_mol.GetBonds():
-        a = bond.GetBeginAtomIdx()
-        b = bond.GetEndAtomIdx()
-
-        if a in mol_to_query and b in mol_to_query:
-            qa = mol_to_query[a]
-            qb = mol_to_query[b]
-
-            rw.AddBond(
-                query_to_new[qa],
-                query_to_new[qb],
-                bond.GetBondType(),
-            )
-
-    for map_num, qidx in enumerate(attachment_sites):
-        dummy = Chem.Atom(0)
-        dummy.SetAtomMapNum(map_num)
-        dummy_idx = rw.AddAtom(dummy)
-
-        rw.AddBond(
-            query_to_new[qidx],
-            dummy_idx,
-            Chem.BondType.SINGLE,
-        )
-
-    scaffold = rw.GetMol()
-
-    try:
-        Chem.SanitizeMol(scaffold)
-    except Exception as exc:
-        raise RuntimeError(
-            f"Unable to sanitize LibInvent scaffold: {exc}"
-        ) from exc
-
-    scaffold_smiles = Chem.MolToSmiles(
-        scaffold,
-        canonical=True,
-        isomericSmiles=True,
-    )
-    # RDKit omits atom map zero and emits a bare '*'; keep the explicit
-    # attachment-zero notation expected by scaffold preparation and TL.
-    scaffold_smiles = re.sub(r"(?<!\[)\*", "[*:0]", scaffold_smiles)
-
-    if require_two and (
-        "[*:0]" not in scaffold_smiles
-        or "[*:1]" not in scaffold_smiles
-    ):
-        raise RuntimeError(
-            "Generated scaffold does not contain both LibInvent "
-            f"attachment points: {scaffold_smiles}"
-        )
-
-    print()
-    print("LibInvent scaffold" if require_two else "Combichem scaffold")
-    print("-" * 70)
-    print(
-        f"Template reference : "
-        f"{template_ref['id']} ({template_ref['name']})"
-    )
-    print(
-        f"Attachment atoms   : "
-        + ', '.join(str(index) for index in attachment_sites)
-    )
-    print(f"Scaffold SMILES    : {scaffold_smiles}")
-
-    return scaffold_smiles
+    from graft.chemistry.libinvent_training import build_libinvent_scaffold as implementation
+    return implementation(references, mcs_smarts, attachment_sites, require_two=require_two, _legacy=_compatibility_core)
 
 
-def prepare_libinvent_scaffold(
-    references,
-    user_mcs_smarts,
-    output_root,
-    mcs_timeout=60,
-    attachment_override=None,
-    *,
-    reject_excess_attachments=False,
-):
+def prepare_libinvent_scaffold(references, user_mcs_smarts, output_root, mcs_timeout=60, attachment_override=None, *, reject_excess_attachments=False):
     """
     Resolve the common core and prepare the LibInvent scaffold.
 
@@ -1063,156 +332,8 @@ def prepare_libinvent_scaffold(
     ligands.  Only matching references are used for automatic attachment
     analysis and scaffold templating.
     """
-
-    if user_mcs_smarts is None:
-        mcs_smarts = infer_mcs_smarts_from_iteration0(
-            references,
-            timeout=mcs_timeout,
-        )
-        source = "auto_from_iteration0"
-        matched_references = references
-
-    else:
-        query = Chem.MolFromSmarts(user_mcs_smarts)
-
-        if query is None:
-            raise ValueError(
-                f"Invalid --mcs-smarts: {user_mcs_smarts}"
-            )
-
-        matched_references = []
-        missing = []
-
-        for ref in references:
-            mol = Chem.RemoveHs(Chem.Mol(ref["mol"]))
-
-            if mol.HasSubstructMatch(
-                query,
-                useChirality=False,
-            ):
-                matched_references.append(ref)
-            else:
-                missing.append(ref["name"])
-
-        if not matched_references:
-            raise RuntimeError(
-                "The supplied MCS SMARTS does not match any "
-                "iteration=0 reference ligand."
-            )
-
-        mcs_smarts = user_mcs_smarts
-        source = "user"
-
-        print()
-        print(
-            f"MCS matched references : "
-            f"{len(matched_references)}/{len(references)}"
-        )
-
-        if missing:
-            print(
-                "WARNING: MCS not matched in: "
-                + ", ".join(missing)
-            )
-
-        print()
-        print("Using user-supplied MCS")
-        print("-" * 70)
-        print(f"MCS SMARTS          : {mcs_smarts}")
-        from graft.chemistry.scaffold import mcs_readable_smarts
-        print(f"MCS SMARTS readable : {mcs_readable_smarts(mcs_smarts)}")
-
-    # --------------------------------------------------------
-    # If the user already supplied a complete LibInvent
-    # scaffold, do not try to infer or add attachment points.
-    # --------------------------------------------------------
-    has_attachment_0 = "[*:0]" in mcs_smarts
-    has_attachment_1 = "[*:1]" in mcs_smarts
-
-    if has_attachment_0 != has_attachment_1:
-        raise RuntimeError(
-            "The supplied reference-mcs contains only one LibInvent "
-            "attachment point. Provide both [*:0] and [*:1], or neither."
-        )
-
-    if has_attachment_0 and has_attachment_1:
-        attachment_sites = None
-        scaffold_smiles = mcs_smarts
-
-        print()
-        print("Using MCS directly as LibInvent scaffold")
-        print("-" * 70)
-        print(f"Scaffold SMILES    : {scaffold_smiles}")
-
-    else:
-        attachment_sites = determine_libinvent_attachment_sites(
-            matched_references,
-            mcs_smarts,
-            override=attachment_override,
-            reject_excess=reject_excess_attachments,
-        )
-
-        scaffold_smiles = build_libinvent_scaffold(
-            matched_references,
-            mcs_smarts,
-            attachment_sites,
-        )
-
-    output_root.mkdir(parents=True, exist_ok=True)
-
-    scaffold_file = output_root / "libinvent_scaffold.smi"
-    scaffold_file.write_text(
-        scaffold_smiles + "\n",
-        encoding="utf-8",
-    )
-
-    mcs_file = output_root / "mcs.smarts"
-    mcs_file.write_text(
-        mcs_smarts + "\n",
-        encoding="utf-8",
-    )
-
-    info_file = output_root / "libinvent_scaffold_info.tsv"
-
-    if attachment_sites is None:
-        attachment_0 = "predefined"
-        attachment_1 = "predefined"
-    else:
-        attachment_0 = attachment_sites[0]
-        attachment_1 = attachment_sites[1]
-
-    with info_file.open(
-        "w",
-        encoding="utf-8",
-        newline="",
-    ) as f:
-        writer = csv.writer(f, delimiter="\t")
-        writer.writerow(
-            [
-                "mcs_source",
-                "mcs_smarts",
-                "attachment_0_query_atom",
-                "attachment_1_query_atom",
-                "scaffold_smiles",
-            ]
-        )
-        writer.writerow(
-            [
-                source,
-                mcs_smarts,
-                attachment_0,
-                attachment_1,
-                scaffold_smiles,
-            ]
-        )
-
-    return {
-        "mcs_smarts": mcs_smarts,
-        "mcs_source": source,
-        "attachment_sites": attachment_sites,
-        "scaffold_smiles": scaffold_smiles,
-        "scaffold_file": scaffold_file,
-    }
+    from graft.chemistry.libinvent_training import prepare_libinvent_scaffold as implementation
+    return implementation(references, user_mcs_smarts, output_root, mcs_timeout, attachment_override, reject_excess_attachments=reject_excess_attachments, _legacy=_compatibility_core)
 
 def write_libinvent_sampling_toml(
     run_dir,
@@ -1408,234 +529,15 @@ def _write_libinvent_training_pairs(path: Path, pairs) -> None:
             )
 
 
-def _elite_training_rows(
-    elites, scaffold_smiles, vocabulary, score_source, *,
-    decompose, unsupported_pair_tokens,
-):
+def _elite_training_rows(elites, scaffold_smiles, vocabulary, score_source, *, decompose, unsupported_pair_tokens):
     """Prepare selected/skipped rows with the existing decomposition/token policy."""
-    usable = []
-    skipped = []
-
-    for row in elites:
-        if len(row) == 6:
-            (
-                compound_id,
-                name,
-                smiles,
-                iteration,
-                docking_score,
-                prime_gbsa_score,
-            ) = row
-        else:
-            (
-                compound_id,
-                name,
-                smiles,
-                iteration,
-                docking_score,
-            ) = row
-            prime_gbsa_score = None
-
-        pair = decompose(
-            smiles,
-            scaffold_smiles,
-        )
-
-        if pair is None:
-            print(
-                "WARNING: elite cannot be decomposed for LibInvent TL: "
-                f"id={compound_id}, name={name}, "
-                f"docking={docking_score}, {score_source}={prime_gbsa_score}"
-            )
-            skipped.append((compound_id, name, "[]",
-                            _plain_libinvent_scaffold(scaffold_smiles), "",
-                            "cannot_decompose"))
-            continue
-
-        scaffold, decorators = pair
-
-        if vocabulary is not None:
-            invalid_tokens = unsupported_pair_tokens(scaffold, decorators, vocabulary)
-            if invalid_tokens:
-                tokens = sorted(invalid_tokens)
-                print(f"Skipping TL elite: id={compound_id}, unsupported tokens={tokens}")
-                skipped.append((compound_id, name, json.dumps(tokens), scaffold, decorators,
-                                "unsupported_tokens"))
-                continue
-
-        mol = Chem.MolFromSmiles(smiles)
-        heavy_atoms = (
-            mol.GetNumHeavyAtoms()
-            if mol is not None
-            else None
-        )
-
-        ligand_efficiency = (
-            docking_score / heavy_atoms
-            if heavy_atoms and docking_score is not None
-            else None
-        )
-
-        usable.append(
-            (
-                compound_id,
-                name,
-                smiles,
-                iteration,
-                docking_score,
-                prime_gbsa_score,
-                heavy_atoms,
-                ligand_efficiency,
-                scaffold,
-                decorators,
-            )
-        )
-
-    return usable, skipped
+    from graft.chemistry.libinvent_training import _elite_training_rows as implementation
+    return implementation(elites, scaffold_smiles, vocabulary, score_source, decompose=decompose, unsupported_pair_tokens=unsupported_pair_tokens, _legacy=_compatibility_core)
 
 
-def write_elite_libinvent_training_files(
-    elites,
-    scaffold_smiles,
-    run_dir,
-    *,
-    prior_file=None,
-    remote=None,
-    score_source="prime_gbsa",
-):
-    from graft.chemistry.libinvent_decorations import decompose
-    from graft.libinvent_vocabulary import load_prior_vocabulary, unsupported_pair_tokens
-
-    vocabulary = load_prior_vocabulary(prior_file, remote) if prior_file is not None else None
-    if vocabulary is not None:
-        (run_dir / "elite_vocabulary.json").write_text(
-            json.dumps(vocabulary, indent=2) + "\n", encoding="utf-8"
-        )
-    usable, skipped = _elite_training_rows(
-        elites, scaffold_smiles, vocabulary, score_source,
-        decompose=decompose, unsupported_pair_tokens=unsupported_pair_tokens,
-    )
-
-    metadata = run_dir / "elite_selected.tsv"
-    train_file = run_dir / "elite_train.smi"
-    valid_file = run_dir / "elite_valid.smi"
-
-    with (run_dir / "elite_skipped.tsv").open("w", encoding="utf-8", newline="") as f:
-        writer = csv.writer(f, delimiter="\t")
-        writer.writerow(["id", "name", "unsupported_tokens", "scaffold", "R-groups", "reason"])
-        writer.writerows(skipped)
-
-    with metadata.open(
-        "w",
-        encoding="utf-8",
-        newline="",
-    ) as f:
-        writer = csv.writer(
-            f,
-            delimiter="\t",
-        )
-
-        writer.writerow(
-            [
-                "id",
-                "name",
-                "smiles",
-                "iteration",
-                "docking_score",
-                score_source + "_score",
-                "heavy_atoms",
-                "ligand_efficiency",
-                "scaffold",
-                "R-groups",
-            ]
-        )
-
-        writer.writerows(
-            usable
-        )
-
-    if len(usable) < 2:
-        return (
-            metadata,
-            None,
-            None,
-            len(usable),
-        )
-
-    rows = [
-        (row[8], row[9])
-        for row in usable
-    ]
-
-    random.Random(12345).shuffle(
-        rows
-    )
-
-    n_valid = max(
-        1,
-        round(len(rows) * 0.20),
-    )
-
-    if n_valid >= len(rows):
-        n_valid = 1
-
-    valid_rows = rows[:n_valid]
-    train_rows = rows[n_valid:]
-
-
-    _write_libinvent_training_pairs(
-        train_file,
-        train_rows,
-    )
-
-    _write_libinvent_training_pairs(
-        valid_file,
-        valid_rows,
-    )
-
-    print()
-    print(
-        "Elite-guided LibInvent TL dataset"
-    )
-    print("-" * 70)
-    print(
-        f"Requested elites    : "
-        f"{len(elites)}"
-    )
-    print(
-        f"Usable elites       : "
-        f"{len(usable)}"
-    )
-    print(
-        f"Training pairs      : "
-        f"{len(train_rows)}"
-    )
-    print(
-        f"Validation pairs    : "
-        f"{len(valid_rows)}"
-    )
-
-    example_rows = (
-        train_rows
-        or valid_rows
-    )
-
-    if example_rows:
-        print(
-            f"Example scaffold    : "
-            f"{example_rows[0][0]}"
-        )
-        print(
-            f"Example R-groups    : "
-            f"{example_rows[0][1]}"
-        )
-
-    return (
-        metadata,
-        train_file,
-        valid_file,
-        len(usable),
-    )
+def write_elite_libinvent_training_files(elites, scaffold_smiles, run_dir, *, prior_file=None, remote=None, score_source='prime_gbsa'):
+    from graft.chemistry.libinvent_training import write_elite_libinvent_training_files as implementation
+    return implementation(elites, scaffold_smiles, run_dir, prior_file=prior_file, remote=remote, score_source=score_source, _legacy=_compatibility_core)
 
 
 
@@ -2255,71 +1157,10 @@ def write_all_ligprep_input(compounds, glide_root):
     return input_file
 
 
-def run_ligprep_once(
-    schrodinger,
-    input_file,
-    glide_root,
-    host,
-    ph=7.4,
-    pht=1.0,
-    max_states=2,
-    max_stereo=1,
-    ring_confs=1,
-    cpus=None,
-    compound_ids=None,
-):
+def run_ligprep_once(schrodinger, input_file, glide_root, host, ph=7.4, pht=1.0, max_states=2, max_stereo=1, ring_confs=1, cpus=None, compound_ids=None):
     """Run LigPrep once while limiting state expansion for docking."""
-    from graft.config import ligprep_job_options
-    if compound_ids is None:
-        with input_file.open() as stream:
-            compound_count = sum(bool(line.strip()) for line in stream)
-    else:
-        compound_count = len(compound_ids)
-    job_options = ligprep_job_options(host, compound_count, cpus)
-    output_file = glide_root / "ligprep.maegz"
-
-    if compound_ids is None and output_file.exists():
-        output_file.unlink()
-
-    epik_options = (
-        f"-We,-ph,{ph},-pht,{pht},-ms,{max_states}"
-    )
-
-    print(
-        f"LigPrep pH         : {ph}"
-    )
-    print(
-        f"LigPrep pH tol     : {pht}"
-    )
-    print(
-        f"LigPrep max states : {max_states}"
-    )
-    print(
-        f"LigPrep max stereo : {max_stereo}"
-    )
-    # Schrödinger 2026-3: do not pass "-r" here; it maps to -retain.
-
-    command = [
-        schrodinger / "ligprep",
-        "-ismi", input_file,
-        "-omae", output_file,
-        "-epik",
-        epik_options,
-        "-s", str(max_stereo),
-        *job_options,
-        "-WAIT",
-    ]
-    if compound_ids is None:
-        run_command(command, cwd=glide_root)
-    else:
-        from graft.ligprep_recovery import run_or_recover
-        if not run_or_recover(command, glide_root, compound_ids, output_file):
-            return None
-
-    if not output_file.exists():
-        raise RuntimeError("LigPrep output not created.")
-
-    return output_file
+    from graft.stages.ligprep_flow import run_ligprep_once as implementation
+    return implementation(schrodinger, input_file, glide_root, host, ph, pht, max_states, max_stereo, ring_confs, cpus, compound_ids, _legacy=_compatibility_core)
 
 
 def write_reference_map(groups, glide_root):
@@ -2406,36 +1247,8 @@ pending.replace(output_root / 'ligprep_counts.json')
 
 
 def split_ligprep_by_reference(schrodinger, ligprep_file, groups, glide_root):
-    map_file = write_reference_map(groups, glide_root)
-    splitter = create_ligprep_splitter(glide_root)
-    (glide_root / 'ligprep_counts.json').unlink(missing_ok=True)
-
-    for reference_id in groups:
-        stale = glide_root / f"ref_{reference_id}" / "ligprep_group.maegz"
-        if stale.exists():
-            stale.unlink()
-
-    run_command(
-        [
-            schrodinger / "run",
-            splitter,
-            ligprep_file,
-            map_file,
-            glide_root,
-        ],
-        cwd=glide_root,
-    )
-
-    group_files = {}
-
-    for reference_id in groups:
-        group_file = glide_root / f"ref_{reference_id}" / "ligprep_group.maegz"
-        if group_file.exists() and group_file.stat().st_size > 0:
-            group_files[reference_id] = group_file
-        else:
-            print(f"WARNING: no LigPrep structures for reference id={reference_id}")
-
-    return group_files
+    from graft.stages.ligprep_flow import split_ligprep_by_reference as implementation
+    return implementation(schrodinger, ligprep_file, groups, glide_root, _legacy=_compatibility_core)
 
 
 def create_core_atom_matcher(root_dir):
@@ -2503,93 +1316,15 @@ def get_core_atoms_from_reference(
     return lines[-1]
 
 
-def write_constrained_glide_input(
-    group_dir,
-    grid_file,
-    ligand_file,
-    reference_file,
-    core_smarts=None,
-    core_atoms=None,
-    *,
-    poses_per_lig=1,
-):
-    if type(poses_per_lig) is not int or poses_per_lig < 1:
-        raise ValueError('poses_per_lig must be a positive integer')
-    reference = re.fullmatch(r'ref_(\d+)', group_dir.name)
-    basename = f'glide_{int(reference[1]):02d}' if reference else 'glide'
-    glide_input = group_dir / f'{basename}.in'
-
-    if core_smarts:
-        if not core_atoms:
-            raise ValueError(
-                "core_atoms is required when core_smarts is supplied."
-            )
-
-        core_block = f"""CORE_DEFINITION smarts
-CORE_SMARTS \"{core_smarts}\"
-CORE_ATOMS {core_atoms}
-CORE_RESTRAIN True
-CORE_FILTER True
-CORECONS_FALLBACK False"""
-    else:
-        core_block = """CORE_DEFINITION mcssmarts
-CORE_RESTRAIN True
-CORE_FILTER True
-CORECONS_FALLBACK False"""
-
-    text = f"""GRIDFILE {grid_file}
-LIGANDFILE {ligand_file}
-
-PRECISION SP
-MAX_ITERATIONS 50
-
-POSE_OUTTYPE ligandlib
-POSES_PER_LIG {poses_per_lig}
-
-USE_REF_LIGAND True
-REF_LIGAND_FILE {reference_file}
-
-{core_block}
-CORE_POS_MAX_RMSD 1.0
-"""
-
-    glide_input.write_text(text, encoding="utf-8")
-    return glide_input
+def write_constrained_glide_input(group_dir, grid_file, ligand_file, reference_file, core_smarts=None, core_atoms=None, *, poses_per_lig=1):
+    from graft.stages.glide_io import write_constrained_glide_input as implementation
+    return implementation(group_dir, grid_file, ligand_file, reference_file, core_smarts, core_atoms, poses_per_lig=poses_per_lig, _legacy=_compatibility_core)
 
 
-def submit_glide(schrodinger, glide_input, group_dir, host, cpus=None, *, ligand_count=None,
-                 molecules_per_job=50, memory_mb=None, submitter=None):
+def submit_glide(schrodinger, glide_input, group_dir, host, cpus=None, *, ligand_count=None, molecules_per_job=50, memory_mb=None, submitter=None):
     """Submit a Glide job and return immediately; intentionally no -WAIT."""
-    from graft.config import glide_job_options, schrodinger_job_options
-    options = (glide_job_options(host, ligand_count, cpus, molecules_per_job=molecules_per_job)
-               if ligand_count is not None
-               else schrodinger_job_options(host, cpus, split_jobs=True))
-    if memory_mb is not None:
-        if isinstance(memory_mb, bool) or not isinstance(memory_mb, int) or memory_mb <= 0:
-            raise ValueError('Glide memory_mb must be a positive integer')
-        # Native JobControl queue resources propagate to distributed subjobs.
-        # Use per-job memory, avoiding SMT-dependent --mem-per-cpu doubling.
-        options += ['-QARGS', f'--mem={memory_mb}M']
-    cmd = [
-        schrodinger / "glide",
-        glide_input,
-        *options,
-        "-OVERWRITE",
-    ]
-
-    from graft.stages._logging import command_display
-    print("$", command_display(cmd))
-
-    from graft.glide_recovery import submit
-    job_id = (submitter or submit)(schrodinger, cmd, group_dir)
-
-    return {
-        "job_id": job_id,
-        "group_dir": group_dir,
-        "glide_input": glide_input,
-        "output_file": group_dir / f"{glide_input.stem}_lib.maegz",
-        "log_file": group_dir / f"{glide_input.stem}.log",
-    }
+    from graft.stages.glide_io import submit_glide as implementation
+    return implementation(schrodinger, glide_input, group_dir, host, cpus, ligand_count=ligand_count, molecules_per_job=molecules_per_job, memory_mb=memory_mb, submitter=submitter, _legacy=_compatibility_core)
 
 
 def glide_log_failed(log_file):
@@ -2825,129 +1560,19 @@ print(f"Merged best poses: {count}")
     return script_file
 
 
-def extract_scores_and_best_poses(
-    schrodinger,
-    extractor,
-    pose_file,
-    group_dir,
-):
-    score_file = (
-        group_dir
-        / "docking_scores.tsv"
-    )
-
-    best_pose_file = (
-        group_dir
-        / "best_poses.maegz"
-    )
-
-    run_command(
-        [
-            schrodinger / "run",
-            extractor,
-            pose_file,
-            score_file,
-            best_pose_file,
-        ],
-        cwd=group_dir,
-    )
-
-    if not score_file.exists():
-        raise RuntimeError(
-            "Docking score output was not created."
-        )
-
-    if not best_pose_file.exists():
-        with score_file.open(newline="") as stream:
-            reader = csv.DictReader(stream, delimiter="\t")
-            if reader.fieldnames != ["id", "docking_score"] or next(reader, None) is not None:
-                raise RuntimeError("Best-pose output was not created.")
-
-    return score_file, best_pose_file
+def extract_scores_and_best_poses(schrodinger, extractor, pose_file, group_dir):
+    from graft.stages.glide_io import extract_scores_and_best_poses as implementation
+    return implementation(schrodinger, extractor, pose_file, group_dir, _legacy=_compatibility_core)
 
 
-def merge_best_pose_files(
-    schrodinger,
-    merger_script,
-    input_files,
-    output_file,
-    cwd,
-):
-    input_files = [
-        Path(path)
-        for path in input_files
-        if Path(path).exists()
-    ]
-
-    if not input_files:
-        return None
-
-    if output_file.exists():
-        output_file.unlink()
-
-    run_command(
-        [
-            schrodinger / "run",
-            merger_script,
-            output_file,
-            *input_files,
-        ],
-        cwd=cwd,
-        log_message=f"Merge best poses: {len(input_files)} files -> {output_file.name}",
-    )
-
-    if not output_file.exists():
-        raise RuntimeError(
-            "Merged best_poses.maegz was not created."
-        )
-
-    return output_file
+def merge_best_pose_files(schrodinger, merger_script, input_files, output_file, cwd):
+    from graft.stages.glide_io import merge_best_pose_files as implementation
+    return implementation(schrodinger, merger_script, input_files, output_file, cwd, _legacy=_compatibility_core)
 
 
 def update_scores(score_file, db_path):
-    from graft import database as _database_queries
-    scores = []
-
-    with score_file.open(
-        "r",
-        encoding="utf-8",
-        newline="",
-    ) as f:
-        reader = csv.DictReader(
-            f,
-            delimiter="\t",
-        )
-
-        for row in reader:
-            scores.append(
-                (
-                    float(
-                        row[
-                            "docking_score"
-                        ]
-                    ),
-                    int(
-                        row[
-                            "id"
-                        ]
-                    ),
-                )
-            )
-
-    updated = 0
-
-    with db_connect(db_path) as conn:
-        with conn.cursor() as cur:
-            for score, compound_id in scores:
-                _database_queries._legacy_store_docking_scores(cur, (
-                        score,
-                        compound_id,
-                    ))
-
-                if cur.fetchone() is not None:
-                    updated += 1
-
-    return updated
+    from graft.stages.glide_io import update_scores as implementation
+    return implementation(score_file, db_path, _legacy=_compatibility_core)
 
 
 def run_reference_guided_docking(iteration, args, glide_root):

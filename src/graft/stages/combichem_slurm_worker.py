@@ -36,6 +36,57 @@ class NodeEvaluation:
         return self.request('properties',mol)
 
 
+def calculate(client, slot, job, row, deadline, events):
+    try:
+        if job['kind']=='crem_site':
+            last=[None]
+            def checkpoint(value):
+                last[0]=value
+                events.put(('probe',slot,value))
+            report=client.crem_site(row,job['site'],deadline,checkpoint)
+            if report!=last[0]:checkpoint(report)
+            events.put(('site_result',slot,report))
+            return
+        request = dict(kind='batch',molblock=row['molblock'],history=row['history'],plan=row['plan'],
+                       cursor=int(job['cursor']),stop=int(job['stop']),deadline=deadline)
+        next_ordinal = request['cursor']
+        def receive(value):
+            nonlocal next_ordinal
+            if value['_product'] != next_ordinal or next_ordinal >= request['stop']:
+                raise RemoteCalculationError('Native batch ordinal mismatch; claim retained')
+            next_ordinal += 1
+            events.put(('product',slot,value))
+        result = client.exchange(request,product=receive)
+        complete = result == {'batch_done':True} and next_ordinal == request['stop']
+        timed_out = (result == {'batch_interrupted':next_ordinal}
+                     and next_ordinal < request['stop'] and time.time() >= deadline)
+        if not complete and not timed_out:
+            raise RemoteCalculationError('Missing native batch completion; claim retained')
+    except BaseException as exc:
+        events.put(('error',slot,exc))
+    else:
+        events.put(('done',slot,None))
+
+
+
+def persist_streamed(kind, job, buffer, value):
+    if kind=='product':
+        buffer.append(value['_product'],value['report'],value['payload'])
+    elif kind=='probe':
+        buffer.save(job['site'],value)
+    else:
+        return False
+    return True
+
+
+def finish_received(db, kind, job, buffer, value):
+    buffer.__exit__(None,None,None)
+    if kind=='done':database.growth_finish_batch(db,job)
+    elif kind=='site_result':
+        if value.get('budget_interrupted'):
+            database.growth_request_stop(db,'time_limit')
+        else:database.growth_finish_crem_site(db,job)
+
 def worker_loop(db, cfg, iteration):
     from graft.stages import combichem_3d as stage
     from graft.chemistry.combichem3d import cycles
@@ -44,10 +95,7 @@ def worker_loop(db, cfg, iteration):
     hosts = assigned_hosts(cfg,cfg['slurm-worker-index'])
     clients = [SlurmSearch(host,cfg) for host in hosts]
     context = NodeEvaluation(clients[0])
-    originals = stage.methyl_probe,cycles.methyl_probe,cycles.select_mcs
-    stage.methyl_probe = clients[0].probe
-    cycles.methyl_probe = clients[0].probe
-    cycles.select_mcs = clients[0].select_mcs
+    frame_probe,frame_mcs=clients[0].probe,clients[0].select_mcs
     events = Queue(maxsize=max(2,2*len(clients)))
     active, buffers = {}, {}
     available = list(range(len(clients)))
@@ -55,37 +103,6 @@ def worker_loop(db, cfg, iteration):
     failure = None
     library = None
     deadline = database.growth_run_info(db)['deadline']
-
-    def calculate(slot, job, row):
-        try:
-            if job['kind']=='crem_site':
-                last=[None]
-                def checkpoint(value):
-                    last[0]=value
-                    events.put(('probe',slot,value))
-                report=clients[slot].crem_site(row,job['site'],deadline,checkpoint)
-                if report!=last[0]:checkpoint(report)
-                events.put(('site_result',slot,report))
-                return
-            request = dict(kind='batch',molblock=row['molblock'],history=row['history'],plan=row['plan'],
-                           cursor=int(job['cursor']),stop=int(job['stop']),deadline=deadline)
-            next_ordinal = request['cursor']
-            def receive(value):
-                nonlocal next_ordinal
-                if value['_product'] != next_ordinal or next_ordinal >= request['stop']:
-                    raise RemoteCalculationError('Native batch ordinal mismatch; claim retained')
-                next_ordinal += 1
-                events.put(('product',slot,value))
-            result = clients[slot].exchange(request,product=receive)
-            complete = result == {'batch_done':True} and next_ordinal == request['stop']
-            timed_out = (result == {'batch_interrupted':next_ordinal}
-                         and next_ordinal < request['stop'] and time.time() >= deadline)
-            if not complete and not timed_out:
-                raise RemoteCalculationError('Missing native batch completion; claim retained')
-        except BaseException as exc:
-            events.put(('error',slot,exc))
-        else:
-            events.put(('done',slot,None))
 
     def bookkeeping(job):
         nonlocal library
@@ -102,7 +119,7 @@ def worker_loop(db, cfg, iteration):
                 pose_data=dict(molblock=Chem.MolToMolBlock(baseline_pose),
                                history=stage.provenance.snapshot(baseline_pose,row['history'])))
         elif job['kind']=='frame':
-            cycles.prepare_next_frame(db,iteration,cfg,context,deadline)
+            cycles.prepare_next_frame(db,iteration,cfg,context,deadline,probe_fn=frame_probe,mcs_fn=frame_mcs)
         elif job['kind'] in ('crem_pool','crem_select'):
             from graft.stages.crem_selection import run_job
             if job['kind']=='crem_pool':
@@ -129,7 +146,7 @@ def worker_loop(db, cfg, iteration):
                             candidates_fn=client.crem_candidates)
             else:
                 if library is None:library,_ = stage.load_library(cfg['sidechain-library'],cfg)
-                stage.plan_parent(db,job,cfg,library,context,deadline)
+                stage.plan_parent(db,job,cfg,library,context,deadline,probe_fn=frame_probe)
         else:
             raise ValueError(f'Unexpected planning job: {job["kind"]}')
 
@@ -169,7 +186,7 @@ def worker_loop(db, cfg, iteration):
                         buffer = (ProbeBuffer(db,job['parent_pose'],cfg,site=job['site'])
                                   if job['kind']=='crem_site' else ResultBuffer(db,job,cfg))
                         buffer.__enter__()
-                        executor.submit(calculate,slot,job,row)
+                        executor.submit(calculate,clients[slot],slot,job,row,deadline,events)
                         active[slot] = job
                         buffers[slot] = buffer
                     if not active:
@@ -177,19 +194,10 @@ def worker_loop(db, cfg, iteration):
                         if deferred is None:time.sleep(.05)
                         continue
                     kind,slot,value = events.get()
-                    if kind=='product':
-                        buffers[slot].append(value['_product'],value['report'],value['payload'])
-                    elif kind=='probe':
-                        buffers[slot].save(active[slot]['site'],value)
-                    else:
+                    if not persist_streamed(kind,active[slot],buffers[slot],value):
                         buffer,job = buffers.pop(slot),active.pop(slot)
-                        buffer.__exit__(None,None,None)
-                        if kind=='done':database.growth_finish_batch(db,job)
-                        elif kind=='site_result':
-                            if value.get('budget_interrupted'):
-                                database.growth_request_stop(db,'time_limit')
-                            else:database.growth_finish_crem_site(db,job)
-                        else:
+                        finish_received(db,kind,job,buffer,value)
+                        if kind not in ('done','site_result'):
                             failure = failure or value
                             database.growth_request_stop(db,'worker_error')
                         available.append(slot)
@@ -203,11 +211,7 @@ def worker_loop(db, cfg, iteration):
                 while active:
                     kind,slot,value = events.get()
                     try:
-                        if kind=='product':
-                            buffers[slot].append(value['_product'],value['report'],value['payload'])
-                        elif kind=='probe':
-                            buffers[slot].save(active[slot]['site'],value)
-                        else:
+                        if not persist_streamed(kind,active[slot],buffers[slot],value):
                             buffers[slot].__exit__(None,None,None)
                             if kind=='done':database.growth_finish_batch(db,active[slot])
                             elif kind=='site_result' and not value.get('budget_interrupted'):
@@ -227,5 +231,4 @@ def worker_loop(db, cfg, iteration):
             logger.exception('Cannot persist worker diagnostic; claims/journals retained')
         raise
     finally:
-        stage.methyl_probe,cycles.methyl_probe,cycles.select_mcs = originals
         for client in clients:client.close()

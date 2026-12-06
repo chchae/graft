@@ -1,4 +1,5 @@
 """Single-expansion integration; synthetic receptors/scores do not validate affinity."""
+from graft import completion
 import json
 import sqlite3
 from pathlib import Path
@@ -38,8 +39,8 @@ sa-accepted-ratio = 1.0
         ref=next(iter(Chem.SDMolSupplier(str(path.parent/'references.sdf'),removeHs=False)))
         conn.execute('INSERT INTO compound(name,smiles,iteration,state,docking_score,amber_gbsa_score,prime_gbsa_score) '
                      'VALUES (?,?,0,?,-10,-40,-50)',('reference',provenance.canonical_smiles(ref),State.PRIME_GBSA_DONE))
-    monkeypatch.setattr(driver,'reference_work_pending',lambda args:False)
-    monkeypatch.setattr(driver,'external_completion_reason',lambda *args:None)
+    monkeypatch.setattr(completion,'reference_work_pending',lambda args:False)
+    monkeypatch.setattr(completion,'external_completion_reason',lambda *args:None)
     # Synthetic docking poses exercise the parent-MCS protocol without a native
     # installation. Native pose identity/score export has separate tests.
     from graft.stages import crem_parent_pose
@@ -400,7 +401,7 @@ def test_explicit_all_deleted_crem_recovery_refuses_inconsistent_or_uncertain_re
 
 
 def test_active_reference_blocks_generation(project,monkeypatch):
-    monkeypatch.setattr(driver,'reference_work_pending',lambda args:True)
+    monkeypatch.setattr(completion,'reference_work_pending',lambda args:True)
     generate._run_stage(project,1)
     assert database.crem_generation(project.db_path,1) is None
 
@@ -488,7 +489,7 @@ def test_growth_rejects_parents_from_other_iterations(project):
 def test_existing_population_is_rejected_before_generation_or_native_queries(project,monkeypatch):
     with database.connect(project.db_path) as conn:
         conn.execute('INSERT INTO compound(name,smiles,iteration,state) VALUES (?,?,1,?)',('old','C',State.GENERATED))
-    monkeypatch.setattr(driver,'reference_work_pending',lambda *a:pytest.fail('existing population was not rejected early'))
+    monkeypatch.setattr(completion,'reference_work_pending',lambda *a:pytest.fail('existing population was not rejected early'))
     with pytest.raises(RuntimeError,match='Cannot convert'):
         generate._run_stage(project,1)
     assert database.crem_generation(project.db_path,1) is None

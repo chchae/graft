@@ -1,5 +1,6 @@
 """Atomic CReM site claims; calculations stay in native node workers."""
 import json
+from graft._persistence.contracts import CremSiteClaim
 
 
 def ensure_schema(conn):
@@ -10,7 +11,7 @@ def ensure_schema(conn):
     conn.execute('CREATE INDEX IF NOT EXISTS crem_site_pending ON combichem3d_crem_site(state,parent_pose,ordinal)')
 
 
-def claim(conn, owner):
+def claim(conn, owner: int) -> CremSiteClaim | None:
     row=conn.execute("SELECT parent_pose,site FROM combichem3d_crem_site WHERE state='pending' "
                      'ORDER BY parent_pose,ordinal LIMIT 1').fetchone()
     if row is None:return None

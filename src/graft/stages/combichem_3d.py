@@ -40,10 +40,10 @@ def restore_parent(row):
     return provenance.restore(mol,row['history'])
 
 
-def plan_parent(db, job, cfg, library, checker, deadline):
+def plan_parent(db, job, cfg, library, checker, deadline, *, probe_fn=None):
     if cfg.get('generation-backend')=='crem':
         from graft.chemistry.combichem3d.crem_growth import plan_parent as crem_plan
-        return crem_plan(db,job,cfg,checker,deadline)
+        return crem_plan(db,job,cfg,checker,deadline,**({'probe_fn':probe_fn} if probe_fn is not None else {}))
     row = database.growth_parent(db,job['parent_pose'])
     parent, history = restore_parent(row), row['history']
     sites = growth_sites(parent,history)
@@ -55,7 +55,7 @@ def plan_parent(db, job, cfg, library, checker, deadline):
         report = row['probes'].get(uid)
         if report is None or report.get('budget_interrupted'):
             trace('probe start parent_pose=%s site=%s',job['parent_pose'],uid)
-            result = methyl_probe(parent,history,uid,checker,cfg,
+            result = (methyl_probe if probe_fn is None else probe_fn)(parent,history,uid,checker,cfg,
                                   stable_seed(cfg['seed'],history['lineage_id'],uid),deadline)
             report = serial_report(result)
             report['budget_interrupted'] = time.time() >= deadline
@@ -92,7 +92,7 @@ def plan_parent(db, job, cfg, library, checker, deadline):
                 sum(r['status']==PoseVerdict.UNRESOLVED for _,r in reports),len(passed),[len(p) for p in pools],plan['total'])
 
 
-def evaluate_batch(db, job, cfg, checker, evaluator, deadline, references=None, *, result_writer=None):
+def evaluate_batch(db, job, cfg, checker, evaluator, deadline, references=None, *, result_writer=None, search_fn=None):
     row = database.growth_parent(db,job['parent_pose'])
     parent,history,plan = restore_parent(row),row['history'],row['plan']
     trace('batch start parent_pose=%s iteration=%s cursor=%s stop=%s',job['parent_pose'],history['iteration']+1,job['cursor'],job['stop'])
@@ -107,7 +107,7 @@ def evaluate_batch(db, job, cfg, checker, evaluator, deadline, references=None, 
             trace('product start parent_pose=%s ordinal=%s choices=%s',job['parent_pose'],ordinal,choices)
             from graft.stages.combichem_product import evaluate_product
             report,payload = evaluate_product(parent,history,plan,ordinal,cfg,checker,
-                                             evaluator,deadline,references,search_fn=search)
+                                             evaluator,deadline,references,search_fn=search if search_fn is None else search_fn)
             buffer.append(ordinal,report,payload)
             trace('product parent_pose=%s ordinal=%s status=%s output_passed=%s valid_poses=%s attempts=%s reason=%s errors=%s filters=%s clashes=%s',
                          job['parent_pose'],ordinal,report['status'],report.get('output_passed',False),report.get('valid_poses'),
@@ -117,7 +117,7 @@ def evaluate_batch(db, job, cfg, checker, evaluator, deadline, references=None, 
         database.growth_finish_batch(db,job)
 
 
-def worker_loop(db, cfg, iteration, result_writer=None):
+def worker_loop(db, cfg, iteration, result_writer=None, *, search_fn=None, probe_fn=None, mcs_fn=None):
     # Independent calculators inspect/claim SQLite; they never invoke each other.
     if cfg.get('execution-backend')=='slurm':
         from graft.stages.combichem_slurm_worker import worker_loop as slurm_worker
@@ -164,16 +164,16 @@ def worker_loop(db, cfg, iteration, result_writer=None):
                              job['parent_pose'],baseline['passed'],passed,baseline['receptor_clashes'],baseline['internal_clashes'])
             elif job['kind']=='frame':
                 from graft.chemistry.combichem3d.cycles import prepare_next_frame
-                prepare_next_frame(db,iteration,cfg,checker,deadline)
+                prepare_next_frame(db,iteration,cfg,checker,deadline,**({'probe_fn':probe_fn} if probe_fn is not None else {}),**({'mcs_fn':mcs_fn} if mcs_fn is not None else {}))
             elif job['kind'] in ('crem_pool','crem_select'):
                 from graft.stages.crem_selection import run_job
                 run_job(db,cfg,job,deadline)
             elif job['kind'] == 'plan':
                 if library is None and cfg.get('generation-backend')!='crem':
                     library,_ = load_library(cfg['sidechain-library'],cfg)
-                plan_parent(db,job,cfg,library,checker,deadline)
+                plan_parent(db,job,cfg,library,checker,deadline,**({'probe_fn':probe_fn} if probe_fn is not None else {}))
             else:
-                evaluate_batch(db,job,cfg,checker,evaluator,deadline,references,result_writer=result_writer)
+                evaluate_batch(db,job,cfg,checker,evaluator,deadline,references,result_writer=result_writer,**({'search_fn':search_fn} if search_fn is not None else {}))
     except BaseException:
         logger.exception('worker failed iteration=%s job=%s',iteration,job)
         database.growth_log_event(db,'worker_error',dict(reason=traceback.format_exc(),owner=os.getpid(),job=job))
@@ -452,10 +452,12 @@ def supervise(cfg, db, first_iteration):
                 writer.start()
                 logger.info('iteration %s: one result writer pid=%s; persist after each calculation batch',
                             iteration,writer.pid)
+            from graft.stages.combichem_distributed import select_worker
+            selected_worker=select_worker(cfg,worker_loop)
             for index in range(local_count):
                 worker_cfg = cfg | {'slurm-worker-index':index} if cfg.get('execution-backend')=='slurm' else cfg
                 worker_args = (db,worker_cfg,iteration,writer_state) if use_writer else (db,worker_cfg,iteration)
-                process = context.Process(target=worker_loop,args=worker_args)
+                process = context.Process(target=selected_worker,args=worker_args)
                 process.start()
                 processes.append(process)
             stop_at = None
