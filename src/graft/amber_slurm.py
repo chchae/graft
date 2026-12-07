@@ -66,6 +66,9 @@ def job_state(directory, record):
             raise RuntimeError('Missing Slurm JobId; submission retained for reconciliation')
         record['slurm_job_id'] = job_id
         amber.save(directory / 'amber_job.json', record)
+        if submitted.get('command'):
+            from graft.stages._logging import command_display
+            print('$', command_display(submitted['command']), flush=True)
     count = f' {len(record["compound_ids"])}' if record.get('mode') == ARRAY else ''
     # Run the current read-only status helper, including for saved submissions.
     # Leave the remote journal, submission helper and scientific worker intact.

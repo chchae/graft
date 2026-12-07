@@ -42,7 +42,8 @@ def run_prime(command, cwd, *, wait_seconds=300, retries=3):
     for attempt in range(retries + 1):
         before = _logs(cwd)
         old_outputs = {path: path.stat().st_mtime_ns for path in cwd.glob("*-out.maegz")}
-        detail("$", " ".join(command), flush=True)
+        from graft.stages._logging import command_display
+        print('$', command_display(command), flush=True)
         code, output = _run_attempt(command, cwd)
         for path, (text, modified) in _logs(cwd).items():
             previous, old_modified = before.get(path, ("", None))

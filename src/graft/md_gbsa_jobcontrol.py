@@ -106,6 +106,7 @@ def install(native):
             record = dict(command=command, job_id=None, launching=True, started_at=time.time())
             native.save(path, record)
             with (folder/f'{phase}.launch.log').open('w') as log:
+                print('GRAFT_COMMAND='+json.dumps(command), flush=True)
                 process = subprocess.Popen(command, cwd=folder, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True)
                 for line in process.stdout:

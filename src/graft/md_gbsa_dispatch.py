@@ -31,6 +31,8 @@ def poll_md(native, root, suite, *, start=False):
         if record is None or not record.get('job_id'):
             if not start:
                 return dict(status='pending', reason='Uncertain MD launch; GPU reservation retained', native=record)
+            if record is None:
+                print('GRAFT_COMMAND='+json.dumps([str(value) for value in command]), flush=True)
             state = original(folder, phase, command, suite)
         else:
             rows = native.native_rows(suite, record['job_id'])

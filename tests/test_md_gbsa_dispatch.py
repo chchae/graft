@@ -139,7 +139,7 @@ def test_md_status_verifies_parent_and_children_without_download(task, monkeypat
     assert not (root/'frames.json').exists()
 
 
-def test_unstarted_status_does_not_launch_and_start_uses_frozen_command_once(task, monkeypatch):
+def test_unstarted_status_does_not_launch_and_start_uses_frozen_command_once(task, monkeypatch, capsys):
     root, command = task
     assert dispatch.poll_md(native, root, Path('/suite')) == dict(phase='md', status='unstarted')
     calls = []
@@ -152,6 +152,7 @@ def test_unstarted_status_does_not_launch_and_start_uses_frozen_command_once(tas
     for _ in range(2):
         assert dispatch.poll_md(native, root, Path('/suite'), start=True)['status'] == 'running'
     assert calls == [command]
+    assert capsys.readouterr().out == 'GRAFT_COMMAND='+json.dumps(command)+'\n'
 
 
 def test_uncertain_intent_and_command_mismatch_never_resubmit(task):

@@ -229,6 +229,7 @@ def prepare_remote(args, iteration, directory, record):
 def launch(record):
     remote = shlex.quote(record['remote_dir'])
     command = f'cd {remote}; nohup python worker.py run {remote} > launcher.log 2>&1 < /dev/null &'
+    print('$', command, flush=True)
     # Repeated launch requests use the same directory and inherited remote lock.
     ssh(record['settings'], environment_command(record['settings'], command),
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

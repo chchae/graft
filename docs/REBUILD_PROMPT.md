@@ -1,5 +1,23 @@
 # Independent Graft reconstruction prompt
 
+## GBSA submission commands in normal logs (2026-12-07)
+
+**Confirmed user request:** display Amber, Prime and MD-GBSA calculation
+submission commands in normal console output, like LigPrep and Glide.
+New Amber Slurm submission journals retain the exact sbatch argv and the owning
+stage displays it once when acquiring the JobId; direct SSH Amber launches show
+their launcher command. Native Prime and MD operational adapters announce the
+actual argv only at a new launch, and the SSH caller renders it as `$ ...` using
+the same compact path/quoting formatter as LigPrep/Glide. Ordinary and legacy
+Prime launch/retry paths also display commands at normal verbosity. Status polls
+do not repeat launch lines. Machine-readable native responses remain separate.
+
+This is logging only: preserve native argv, scientific settings, journal ordering,
+JobIds, recovery, claims and completion evidence. Frozen helpers already saved in
+existing runs remain authoritative; old helpers/journals without command output
+remain recoverable and are not overwritten or resubmitted to add logs. Existing
+running workers retain loaded code; no restart is required for this change.
+
 ## Duplicate-reduction follow-up (2026-12-06)
 
 **Confirmed user request:** implement the six additional reviewed refactoring

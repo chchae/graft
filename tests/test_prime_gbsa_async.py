@@ -9,7 +9,7 @@ from graft import _core, prime_gbsa_async as prime
 from graft.stages import prime_gbsa
 
 
-def test_submit_then_poll_without_resubmission_or_early_result_read(tmp_path, monkeypatch):
+def test_submit_then_poll_without_resubmission_or_early_result_read(tmp_path, monkeypatch, capsys):
     launches = []
     def launch(command, cwd, on_line=None):
         launches.append(command)
@@ -36,6 +36,7 @@ def test_submit_then_poll_without_resubmission_or_early_result_read(tmp_path, mo
     assert prime.submit_or_poll(command, tmp_path, [999]) is True
     assert len(launches) == 1
     assert calls[-1] == ["/suite/jsc", "download", "--cwd", "job-1"]
+    assert capsys.readouterr().out == '$ prime_mmgbsa input.maegz -HOST compute:4 -NJOBS 4\n'
 
 
 def test_failed_job_is_retryable_and_license_retry_is_deferred(tmp_path, monkeypatch):

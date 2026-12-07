@@ -231,6 +231,7 @@ def test_lost_sbatch_response_recovers_exact_job_without_duplicate(tmp_path, mon
         control.submit(tmp_path)
     assert json.loads((tmp_path / 'slurm-submission.json').read_text())['launching']
     assert calls[0][:2] == ['sbatch', '--parsable']
+    assert json.loads((tmp_path / 'slurm-submission.json').read_text())['command'] == calls[0]
     assert calls[0][calls[0].index('--partition') + 1] == 'cpu'
     queries = []
     def query(command):

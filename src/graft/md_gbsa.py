@@ -101,7 +101,14 @@ def remote_call(settings, action, root, *extra):
     elif Path(helper).name == 'md_gbsa_local_native.py':
         from graft.md_gbsa_local import control_helper
         helper = str(control_helper(settings))
-    return ssh(settings['ssh_host'],shlex.join([settings['suite']+'/run',helper,action,root,*extra]))
+    output = ssh(settings['ssh_host'],shlex.join([settings['suite']+'/run',helper,action,root,*extra]))
+    # Native adapters announce launches separately from the machine response.
+    # Polling saved jobs emits no command and cannot look like a new submission.
+    from graft.stages._logging import command_display
+    for line in output.splitlines():
+        if line.startswith('GRAFT_COMMAND='):
+            print('$', command_display(json.loads(line[len('GRAFT_COMMAND='):])), flush=True)
+    return output
 
 
 def _progress_snapshot(progress, lock=None):

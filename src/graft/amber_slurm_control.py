@@ -100,6 +100,8 @@ def submit(root):
         if 'time_limit' in options:
             command.append('--time=' + options['time_limit'])
         command.append(str(root / 'amber.sbatch'))
+        record['command'] = command
+        save(path, record)
         # Preserve the journal/uncertainty even on timeout or interrupted SSH.
         output = subprocess.check_output(command, text=True, stderr=subprocess.PIPE,
                                          timeout=90, pass_fds=(lock.fileno(),))

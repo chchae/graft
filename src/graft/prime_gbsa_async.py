@@ -375,7 +375,8 @@ def submit_or_poll(command, directory, compound_ids, *, wait_seconds=300, retrie
             record["launch_started_at"] = time.time()
             record["attempt"] += 1
             _save(directory, record)
-            detail("$", " ".join(command), flush=True)
+            from graft.stages._logging import command_display
+            print('$', command_display(command), flush=True)
             def checkpoint(line):
                 match = re.search(r"^JobId:\s*(\S+)", line, re.IGNORECASE)
                 if match:
