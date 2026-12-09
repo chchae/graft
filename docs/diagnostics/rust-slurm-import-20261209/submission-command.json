@@ -1,0 +1,17 @@
+[
+  "sbatch",
+  "--parsable",
+  "--no-requeue",
+  "--job-name=graft-rust-import-smoke",
+  "--partition=cpu",
+  "--nodes=2",
+  "--ntasks-per-node=1",
+  "--cpus-per-task=1",
+  "--hint=nomultithread",
+  "--mem=512M",
+  "--time=00:02:00",
+  "--chdir=/homes1/chchae/work/GRAFT/graft/tmp/slurm-rust-import-20261209",
+  "--output=/homes1/chchae/work/GRAFT/graft/tmp/slurm-rust-import-20261209/job-%j.out",
+  "--error=/homes1/chchae/work/GRAFT/graft/tmp/slurm-rust-import-20261209/job-%j.err",
+  "/homes1/chchae/work/GRAFT/graft/tmp/slurm-rust-import-20261209/run.sbatch"
+]

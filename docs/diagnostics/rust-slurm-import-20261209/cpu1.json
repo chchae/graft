@@ -1,0 +1,33 @@
+{
+  "host": "cpu1",
+  "slurm_job_id": "569971",
+  "slurm_node": "cpu1",
+  "executable": "/home1/conda/envs/graft/bin/python",
+  "python": "3.15.2 | packaged by conda-forge | (main, Oct 26 2026, 11:39:52) [GCC 15.3.0]",
+  "soabi": "cpython-315-x86_64-linux-gnu",
+  "machine": "x86_64",
+  "libc": [
+    "glibc",
+    "2.34"
+  ],
+  "binary": "/homes1/chchae/work/GRAFT/graft/src/graft/chemistry/combichem3d/_sterics_rs.cpython-315-x86_64-linux-gnu.so",
+  "identity": {
+    "backend": "rust",
+    "sha256": "c8685b3c12decc8a18940a113a004e7095a2f276e00b339de36ee8c8d3208808"
+  },
+  "versions": {
+    "python": "3.15.2",
+    "rdkit": "2026.09.1",
+    "numpy": "2.5.4",
+    "scipy": "1.18.1",
+    "graft": "0.1.0",
+    "sterics": {
+      "backend": "rust",
+      "sha256": "c8685b3c12decc8a18940a113a004e7095a2f276e00b339de36ee8c8d3208808"
+    }
+  },
+  "cpu_model": "AMD EPYC 9654 96-Core Processor",
+  "ldd": "\tlinux-vdso.so.1 (0x00007fffeef24000)\n\tlibgcc_s.so.1 => /lib64/libgcc_s.so.1 (0x00007fb411f28000)\n\tlibc.so.6 => /lib64/libc.so.6 (0x00007fb411c00000)\n\t/lib64/ld-linux-x86-64.so.2 (0x00007fb411fd8000)\n",
+  "status": "passed",
+  "native_calculation_cases": 4
+}

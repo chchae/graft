@@ -1,0 +1,16 @@
+{
+  "versions": {
+    "python": "3.15.2",
+    "rdkit": "2026.09.1",
+    "numpy": "2.5.4",
+    "scipy": "1.18.1",
+    "graft": "0.1.0",
+    "sterics": {
+      "backend": "rust",
+      "sha256": "c8685b3c12decc8a18940a113a004e7095a2f276e00b339de36ee8c8d3208808"
+    }
+  },
+  "executable": "/home1/conda/envs/graft/bin/python",
+  "soabi": "cpython-315-x86_64-linux-gnu",
+  "binary": "/homes1/chchae/work/GRAFT/graft/src/graft/chemistry/combichem3d/_sterics_rs.cpython-315-x86_64-linux-gnu.so"
+}

@@ -1,5 +1,21 @@
 # Graft Development Handoff
 
+## Actual Slurm Rust import verification (2026-12-09)
+
+The user authorized verification on actual compute nodes. A separate two-node,
+one-core-per-node smoke job **569971** completed on cpu1/cpu2, including its batch
+and calculation steps, with exit code `0:0` and empty stderr. Both nodes imported
+the shared Rust extension, matched coordinator Python 3.15.2 / CPython 3.15 ABI
+and the full runtime identity/native SHA256, resolved all linker dependencies,
+and passed four synthetic native clash/energy/gradient cases each. Both are
+x86_64/glibc 2.34; their CPUs are AMD EPYC 9654 and 9655 respectively.
+
+Exact scripts, node reports, coordinator expectations and Slurm accounting are
+archived in [the diagnostic record](diagnostics/rust-slurm-import-20261209/README.md).
+This establishes sampled native execution on those two nodes with that binary,
+not full production workflow or scientific accuracy. Production databases,
+existing jobs/results and frozen identities were unchanged.
+
 ## Idiomatic Rust sterics follow-up (2026-12-09)
 
 The user requested the six supplied Rust refactoring criteria, no `unwrap` or
