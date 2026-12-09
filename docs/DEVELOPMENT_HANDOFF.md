@@ -1,5 +1,48 @@
 # Graft Development Handoff
 
+## Idiomatic Rust sterics follow-up (2026-12-09)
+
+The user requested the six supplied Rust refactoring criteria, no `unwrap` or
+`unsafe`, and the latest stable compiler available in 2026. The official release
+notes identify Rust 1.100.1 (2026-11-27); Edition 2024 remains the latest stable
+edition. `rust-toolchain.toml` pins 1.100.1 with Clippy/rustfmt, the crate declares
+Edition 2024 and rust-version 1.100.1, and MANIFEST.in includes the toolchain file.
+
+- `lib.rs` owns Python input copying/validation and result conversion;
+  `kernel.rs` owns the spatial grid, bounded topology search and calculations.
+- Typed 1-4 policies and `Option<u8>` graph distances replace string branches and
+  the distance sentinel. Grid queries return iterators; shared clash recording
+  preserves strict thresholds, maxima and first-eight ordering. Graph distances,
+  the preallocated search queue and repulsion neighbors reuse storage per call.
+- `thiserror` owns typed input errors, converted to the existing Python
+  `ValueError` messages. The crate forbids unsafe code and denies Clippy
+  all/unwrap/expect usage. Only the established Python check signature retains
+  its narrow too-many-arguments exception. There are no clone calls in Rust.
+- Python signatures/errors, unknown-policy inclusion, arithmetic/reduction order,
+  GIL ownership and scientific/workflow settings remain unchanged. This is a
+  synchronous kernel with no added async runtime or threads.
+- Rebuilt the extension and atomically replaced the source-tree binary. The
+  preceding runtime/binary remains under
+  `tmp/rust-sterics-refactor-20261209/original`; the initial source/binary was
+  checked against it before applying the reviewed candidate and follow-up edits.
+  Existing mapped libraries remain intact; no saved identities, databases,
+  JobIds or results were rewritten. Changed binary hashes still trigger guards.
+
+Verification uses a local Rust 1.100.1 installation under
+`tmp/rust-sterics-refactor-20261209/tooling/{cargo,rustup}`; set CARGO_HOME and
+RUSTUP_HOME to these directories and prepend the cargo/bin directory to PATH.
+The system Rust remains available for other projects. Rust's six unit tests,
+release build, Clippy `--all-targets -- -D warnings`, formatting, compileall and
+package/CLI imports pass. Wheel build and isolated wheel/native-call smoke pass.
+Direct original/final binary comparisons pass exactly for 400 synthetic clash
+reports and 300 energy/gradient evaluations. This is sampled compatibility, not
+proof of arbitrary optimized-trajectory identity or production speedup.
+Final source-tree full suite: **3,524 passed / eight skipped**, 362 existing
+multiprocessing warnings, 133.93 seconds. The source distribution contains the
+exact root toolchain file, Cargo manifest/lock and both Rust modules, with target
+artifacts excluded. Diff whitespace checks pass. Original Python sterics modules
+remain byte-identical to the preserved runtime.
+
 ## Rust clash and repulsion kernels (2026-12-09)
 
 The user requested Rust extensions for collision checking and receptor-repulsion

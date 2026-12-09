@@ -1,7 +1,8 @@
 [package]
 name = "graft-sterics"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+rust-version = "1.100.1"
 publish = false
 
 [lib]
@@ -11,3 +12,4 @@ crate-type = ["cdylib"]
 [dependencies]
 pyo3 = { version = "0.30", features = ["extension-module"] }
 numpy = "0.30"
+thiserror = "2"

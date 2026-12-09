@@ -161,15 +161,15 @@ def test_unbuilt_source_uses_reference_without_swallowing_broken_library(monkeyp
 
 def test_native_rejects_invalid_inputs_instead_of_panicking(native):
     receptor = native.Receptor(np.zeros((1, 3)), np.ones(1))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r'^Expected finite \(n, 3\) coordinates$'):
         native.Receptor(np.full((1, 3), np.nan), np.ones(1))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r'^Expected one finite positive radius per atom$'):
         native.Receptor(np.zeros((1, 3)), np.array([-1.]))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r'^Invalid ligand indices or repulsion strength$'):
         receptor.energy_gradient(np.zeros((1, 3)), [2], np.ones(1), 100.)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r'^Invalid ligand topology$'):
         receptor.check(np.zeros((1, 3)), np.ones(1), [0], [[2]], .4, 'exclude', .5, 0, 0)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r'^Expected finite \(n, 3\) coordinates$'):
         receptor.energy_gradient(np.full((1, 3), np.nan), [0], np.ones(1), 100.)
 
 
@@ -240,3 +240,31 @@ def test_rust_binary_change_invalidates_slurm_submission(native, monkeypatch, tm
         return data + b'changed' if path == Path(native.__file__) else data
     monkeypatch.setattr(Path, 'read_bytes', changed)
     assert signature(settings, []) != original
+
+
+@pytest.mark.parametrize('policy', ['exclude', 'include', 'scaled', 'legacy-unknown'])
+def test_native_keyword_api_and_count_limits_survive_refactoring(native, policy):
+    xyz = np.zeros((1, 3))
+    radii = np.ones(1)
+    receptor = native.Receptor(xyz=xyz, rs=radii)
+    report = receptor.check(xyz=xyz, rs=radii, indices=[0], adjacency=[[]],
+                            tolerance=.4, policy=policy, scale=.5,
+                            maximum_receptor=1, maximum_internal=0)
+    assert report['passed'] is True
+    assert report['receptor_clashes'] == 1
+    assert report['internal_clashes'] == 0
+    assert report['examples'] == [{'ligand_atom': 0, 'receptor_atom': 0, 'overlap': 2.}]
+    energy, gradient = receptor.energy_gradient(xyz=xyz, indices=[0], rs=radii, strength=100.)
+    assert energy == pytest.approx(50. * (2. - 1e-6) ** 2)
+    np.testing.assert_array_equal(gradient, xyz)
+
+
+@pytest.mark.parametrize('xyz, radii, message', [
+    (np.zeros((1, 2)), np.ones(1), 'Expected finite (n, 3) coordinates'),
+    (np.zeros((0, 3)), np.ones(0), 'Receptor policy retained no atoms'),
+    (np.zeros((1, 3)), np.ones(0), 'Expected one finite positive radius per atom'),
+])
+def test_native_constructor_preserves_validation_errors(native, xyz, radii, message):
+    with pytest.raises(ValueError) as error:
+        native.Receptor(xyz, radii)
+    assert str(error.value) == message

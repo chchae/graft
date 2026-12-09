@@ -1,5 +1,33 @@
 # Graft specification
 
+## Idiomatic Rust sterics refactoring (2026-12-09)
+
+**Confirmed user request:** refactor Rust against the six supplied idiom/error/
+ownership/concurrency/type/modularity criteria, without `unwrap` or `unsafe`,
+using the latest stable Rust release available in 2026.
+
+**Implementation choice:** keep the established Python signatures and errors;
+separate PyO3/NumPy conversion from the pure Rust kernel. Use a typed 1-4 policy,
+`Option` for bounded graph distances, iterator-based grid traversal and shared
+clash accumulation. Reuse graph-search and repulsion-neighbor buffers within
+each calculation. Use `thiserror` input errors and preserve their existing
+Python `ValueError` messages. Forbid unsafe code and deny Clippy all/unwrap/expect
+usage in the crate. This synchronous kernel adds no async runtime or threads.
+
+Pin Rust 1.100.1 (2026-11-27) with Clippy/rustfmt in `rust-toolchain.toml`, set
+Edition 2024 and declare the same minimum compiler in Cargo.toml. Include the
+toolchain file in source distributions. The system compiler is not upgraded;
+verification uses the isolated toolchain under the refactoring tooling folder.
+The official release notes are https://doc.rust-lang.org/releases.html.
+
+Preserve arithmetic/reduction and example order, topology validation,
+GIL ownership and all scientific/workflow settings. Unknown policy strings retain
+the existing inclusion behavior. Preserve the preceding runtime under
+`tmp/rust-sterics-refactor-20261209/original` for original-version recovery;
+never rewrite saved identities or reset/resubmit live or uncertain work.
+
+The existing numerical and production-validation limits below still apply.
+
 ## Rust sterics kernels (2026-12-09)
 
 **Confirmed user request:** implement a Rust extension only for the final
