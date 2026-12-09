@@ -2,6 +2,7 @@
 from itertools import product
 import numpy as np
 from rdkit import Chem
+from . import _sterics
 
 
 class SpatialIndex:
@@ -37,8 +38,19 @@ class BumpChecker:
             raise ValueError('Receptor policy retained no atoms')
         self.index = SpatialIndex(self.xyz)
         self.max_radius = float(self.radii.max())
+        self._native = (_sterics.native.Receptor(self.xyz, self.radii)
+                        if _sterics.native is not None else None)
 
     def check(self, ligand):
+        if self._native is None:
+            return self._check_python(ligand)
+        indices, xyz, radii = atom_data(ligand, self.cfg['include-hydrogens'])
+        adjacency = [[a.GetIdx() for a in atom.GetNeighbors()] for atom in ligand.GetAtoms()]
+        return self._native.check(xyz, radii, indices, adjacency,
+            self.cfg['overlap-tolerance'], self.cfg['one-four-policy'], self.cfg['one-four-scale'],
+            self.cfg['maximum-receptor-clashes'], self.cfg['maximum-internal-clashes'])
+
+    def _check_python(self, ligand):
         indices, xyz, radii = atom_data(ligand, self.cfg['include-hydrogens'])
         tolerance = self.cfg['overlap-tolerance']
         receptor_count, internal_count, receptor_max, internal_max = 0, 0, 0., 0.

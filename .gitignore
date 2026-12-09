@@ -13,3 +13,6 @@ output/
 examples/output*
 examples/run.log
 
+
+*.so
+/rust/sterics/target/

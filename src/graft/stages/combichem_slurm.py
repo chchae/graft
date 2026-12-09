@@ -45,6 +45,7 @@ def control(cfg, action, value):
 
 
 def signature(cfg, flags):
+    from graft.chemistry.combichem3d._sterics import identity
     sources = list(Path(__file__).resolve().parent.glob('combichem*.py'))
     sources += list(Path(__file__).resolve().parents[1].joinpath('chemistry/combichem3d').glob('*.py'))
     sources += [Path(__file__).resolve().parents[1]/name for name in ('config.py','database.py','amber_slurm_control.py')]
@@ -60,7 +61,7 @@ def signature(cfg, flags):
     files = {str(path):hashlib.sha256(path.read_bytes()).hexdigest()
              for path in sources+inputs if path.is_file()}
     source_cfg = {k:v for k,v in cfg.items() if k not in ('slurm-runtime-dir','slurm-job-id','slurm-allocated-hosts','slurm-worker-index')}
-    return hashlib.sha256(json.dumps(dict(cfg=source_cfg, flags=flags, files=files), sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(dict(cfg=source_cfg, flags=flags, files=files, sterics=identity()), sort_keys=True).encode()).hexdigest()
 
 
 def create_request(cfg, flags, root, digest):

@@ -1,5 +1,39 @@
 # Independent Graft reconstruction prompt
 
+## Rust sterics kernels (2026-12-09)
+
+**Confirmed user request:** implement a Rust extension only for the final
+receptor/intraligand clash checker and fixed-receptor repulsion energy/gradient;
+keep the rest of Generate in Python/RDKit.
+
+**Implementation choice:** PyO3/NumPy `_sterics_rs` owns a fixed-receptor spatial
+grid, per-pose topology-distance exclusions, overlap counts/examples, and the
+existing smoothed quadratic repulsion formula. Preserve strict `overlap >
+tolerance`, atom policies, 1-2/1-3 exclusions, all 1-4 policies, maximum-overlap
+and first-eight-example ordering. Repulsion neighbours are recomputed at every
+evaluation and accumulated in receptor-index order. Keep RDKit force fields,
+constrained embedding, SciPy L-BFGS-B, gradients for fixed/movable atoms, seeds,
+convergence evidence, pose acceptance, SQLite and stage supervision unchanged.
+Native calls copy their coordinate inputs before releasing the GIL and create
+no additional worker threads.
+
+Source installations build the extension using Cargo/Rust and setuptools-rust;
+wheels contain the compiled library. An unbuilt source tree retains the original
+Python reference implementations. An incompatible/broken native library raises
+its import error. Record the selected backend and compiled-library SHA256 in
+runtime versions, frozen generation identity, Slurm submission identity and
+calculator version handshakes. Mixed or changed backends fail existing recovery
+checks; never overwrite fingerprints or reset/resubmit live or uncertain work.
+Preserve the preceding runtime under `tmp/rust-sterics-20261209/original` for
+original-version recovery. Existing live workers retain their loaded runtime;
+this change does not upgrade existing jobs in place.
+
+**Evidence limits:** floating-point reductions need numerical tolerances; bitwise
+identity of optimized trajectories and production Generate speedup are not
+established. Artificial-coordinate parity, finite-difference gradients and real
+RDKit MMFF/UFF optimization tests verify the unchanged formulas and gates. This
+remains a steric model, not an affinity calculation.
+
 ## GBSA submission commands in normal logs (2026-12-07)
 
 **Confirmed user request:** display Amber, Prime and MD-GBSA calculation

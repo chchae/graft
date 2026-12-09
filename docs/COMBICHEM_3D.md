@@ -993,3 +993,33 @@ GRAFT_TEST_SLURM=1 python -m pytest -q -s \
 The smoke requires pytest and CReM on the invoking host. It checks actual native
 allocation completion, population import and completed-result reuse. Synthetic
 receptor geometry and scores do not establish scientific affinity or throughput.
+
+
+## Building the Rust sterics extension
+
+Source installations require a Rust/Cargo toolchain (Rust edition 2021 and the
+locked PyO3 dependencies) in addition to Python >=3.11. Run `python -m pip install
+-e .` from the repository root. The setuptools build compiles the extension in
+release mode; binary-wheel consumers do not need Rust. On calculator nodes use
+the same installed extension, Python ABI and compatible operating-system/CPU
+architecture as the coordinator. No `target-cpu=native` tuning is enabled.
+
+Inspect the selected backend with:
+
+```bash
+python -c 'from graft.chemistry.combichem3d._sterics import identity; print(identity())'
+python -m pytest -q tests/test_sterics_rust.py tests/test_combichem_3d.py
+```
+
+A built installation reports `backend: rust` plus its library SHA256. Only an
+unbuilt source checkout uses the original Python reference implementation;
+broken native-library imports are errors. Backend/library identity participates
+in frozen generation settings and remote calculator checks. Do not migrate live
+or incomplete generations by editing their saved hashes. Keep the original
+runtime to recover those generations.
+
+The extension computes final receptor/internal overlaps and fixed-receptor
+repulsion energy/gradient. RDKit chemistry, force fields, optimization settings,
+pose-search seeds and stage/SQLite ownership remain unchanged. Tiny floating-point
+reduction differences are possible; numerical parity does not certify identical
+optimization trajectories on every molecule or real-receptor accuracy.

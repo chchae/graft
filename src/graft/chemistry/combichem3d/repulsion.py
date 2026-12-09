@@ -4,6 +4,7 @@ from scipy.optimize import minimize as scipy_minimize
 from scipy.spatial import cKDTree
 
 from graft.chemistry.combichem3d.clashes import atom_data
+from . import _sterics
 
 
 class ReceptorRepulsion:
@@ -20,8 +21,16 @@ class ReceptorRepulsion:
         self.tree = cKDTree(self.xyz)
         self.cutoffs = self.radii + checker.max_radius
         self.strength = strength
+        self._native = (_sterics.native.Receptor(self.xyz, self.receptor_radii)
+                        if _sterics.native is not None else None)
 
     def energy_gradient(self, coordinates):
+        if self._native is not None:
+            return self._native.energy_gradient(np.asarray(coordinates, dtype=float),
+                                                self.indices, self.radii, self.strength)
+        return self._energy_gradient_python(coordinates)
+
+    def _energy_gradient_python(self, coordinates):
         gradient = np.zeros_like(coordinates)
         energy = 0.
         points = coordinates[self.indices]

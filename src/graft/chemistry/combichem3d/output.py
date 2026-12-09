@@ -13,9 +13,10 @@ from graft.states import GrowthTaskState as Growth
 
 
 def versions():
+    from ._sterics import identity
     return dict(python=platform.python_version(), rdkit=rdBase.rdkitVersion,
                 numpy=np.__version__, scipy=importlib.metadata.version('scipy'),
-                graft=importlib.metadata.version('graft'))
+                graft=importlib.metadata.version('graft'), sterics=identity())
 
 
 def rows(path, table, batch):

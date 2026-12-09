@@ -1,5 +1,51 @@
 # Graft Development Handoff
 
+## Rust clash and repulsion kernels (2026-12-09)
+
+The user requested Rust extensions for collision checking and receptor-repulsion
+energy/gradient, keeping Generate's remaining chemistry and orchestration intact.
+The complete preceding Python runtime is preserved under
+`tmp/rust-sterics-20261209/original`; implementation was built and tested in the
+sibling `candidate` with an isolated environment before application.
+
+- `rust/sterics` builds the private PyO3/NumPy `_sterics_rs` extension through
+  setuptools-rust. Cargo.lock pins dependencies. Source installs require Rust;
+  wheels include the compiled library. The original Python methods remain
+  unchanged as reference/fallback for unbuilt source trees.
+- A fixed-receptor native spatial grid owns counts, maximum overlaps, first-eight
+  examples and intraligand depth-three exclusions with the same traversal order.
+  The native repulsion routine recomputes neighbours at every evaluation, applies
+  the existing 1e-12 smoothed norm and returns full-coordinate gradients.
+- RDKit graph/atom policy preparation, embedding, MMFF/UFF, SciPy L-BFGS-B,
+  constraint settings, seeds, pass/fail rules and SQLite ownership stay in Python.
+  Owned coordinate snapshots permit GIL release without exposing mutable NumPy
+  storage; no native thread pool is introduced.
+- Runtime versions record the selected backend and compiled-library SHA256.
+  Existing generation freezing, Slurm identity and remote-version checks reject
+  changed/mixed builds. Old saved hashes/jobs/results were not rewritten. Existing
+  live workers are not upgraded in place; use the preserved original runtime for
+  original-version recovery rather than relabelling a saved generation.
+
+Candidate full suite: **3,517 passed / eight skipped**, 137.35 seconds. Final repository editable installation, compileall,
+package/CLI imports and installed full suite also pass: 3517 passed, 8 skipped, 362 warnings in 134.19s (0:02:14).
+Source-distribution rebuild and isolated native-wheel imports pass; whitespace
+and Rust formatting checks pass. The 48 new
+cases cover randomized reference parity, explicit H/1-4 policies, strict threshold
+and cell boundaries, example order/counts, dynamic neighbours, coincident atoms,
+finite-difference gradients, noncontiguous arrays, concurrent calls, invalid inputs,
+source fallback/import failures, binary identity and real MMFF/UFF optimization.
+Original reference-method ASTs compare unchanged. Release Cargo check and native
+wheel build/import smoke pass. Clippy is unavailable in the installed toolchain.
+
+A single-process artificial 36-atom ligand / 3,000-atom receptor microbenchmark
+(5 rounds x 100 calls, median) measured collision checking 2.094 -> 0.997 ms
+(2.10x), and repulsion energy/gradient 0.370 -> 0.033 ms (11.27x). It includes
+Python boundary costs. See `tmp/rust-sterics-20261209/benchmark.py` and its JSON
+report. These are function-level measurements, not production Generate speedup
+or affinity/real-receptor validation. Reduction-order differences mean bitwise
+identity of optimization trajectories on arbitrary molecules is not established.
+
+
 ## Duplicate-reduction follow-up (2026-12-06)
 
 **Confirmed user request:** implement the six additional reviewed refactoring

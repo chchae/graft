@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=70"]
+requires = ["setuptools>=70", "setuptools-rust>=1.12,<2"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -37,3 +37,9 @@ pythonVersion = "3.11"
 
 [tool.setuptools.package-data]
 graft = ["_native_templates/*.py.txt"]
+
+[[tool.setuptools-rust.ext-modules]]
+target = "graft.chemistry.combichem3d._sterics_rs"
+path = "rust/sterics/Cargo.toml"
+binding = "PyO3"
+debug = false
