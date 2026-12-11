@@ -1,5 +1,5 @@
 """Durable LigPrep submission identity for crash/restart recovery."""
-from graft.schrodinger_queries import decode_job_rows
+from graft.schrodinger_queries import decode_job_rows, job_tree_problem
 import json
 import re
 import subprocess
@@ -83,9 +83,11 @@ def run_or_recover(command, directory, compound_ids, output):
             raise LigPrepReconciliationPending('Interrupted LigPrep launch without saved JobId; '
                                'reconcile ligprep_job.json with JobServer before resubmitting.')
         jsc = Path(record['command'][0]).parent / 'jsc'
-        result = subprocess.run([str(jsc), 'info', '--json', record['job_id']],
+        result = subprocess.run([str(jsc), 'info', '--tree', '--json', record['job_id']],
                                 cwd=directory, check=True, capture_output=True, text=True)
         jobs = decode_job_rows(result.stdout)
+        if job_tree_problem(jobs, record['job_id'], require_fields=True):
+            raise LigPrepReconciliationPending('Incomplete LigPrep job tree; retain saved JobId for reconciliation.')
         parent = next(job for job in jobs if job['jobId'] == record['job_id'])
         status = parent['status']
         elapsed = job_elapsed(parent)
@@ -129,11 +131,12 @@ def run_or_recover(command, directory, compound_ids, output):
                     record['job_id'] = match.group(1)
                     _save(directory, record)
             code = proc.wait()
-        if code:
-            # The external job may survive a failed local -WAIT client.
-            if record['job_id']:
-                return False
-            raise LigPrepReconciliationPending('LigPrep failed without a saved JobId; reconcile submission before retrying.')
+        if not record['job_id']:
+            raise LigPrepReconciliationPending('LigPrep launch returned without a saved JobId; reconcile submission before retrying.')
+        # Submission exit (even zero) and local output never establish completion.
+        # The next independently supervised worker verifies the saved native tree.
+        print(f"LigPrep job {record['job_id']}: submitted (client exit={code}); checking on next worker run.", flush=True)
+        return False
     if not output.is_file() or not output.stat().st_size:
         job_file(directory).unlink()
         raise RuntimeError('Completed LigPrep job produced no output.')

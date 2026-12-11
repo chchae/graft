@@ -186,7 +186,7 @@ def test_ligprep_submission_keeps_journal_and_recovery_does_not_relaunch(tmp_pat
     output=tmp_path/'ligprep.maegz'
     script=probe_script(path)+f'; Path({str(output)!r}).write_text("fake prepared structures")'
     command=[sys.executable,'-c',script]
-    assert ligprep_recovery.run_or_recover(command,tmp_path,[1],output)
+    assert not ligprep_recovery.run_or_recover(command,tmp_path,[1],output)
     saved=ligprep_recovery.load_job(tmp_path)
     assert saved['command']==command and saved['job_id']=='fake-native'
     check_probe(path,parent_env)

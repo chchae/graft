@@ -1,5 +1,26 @@
 # Graft specification
 
+## LigPrep submission without a persistent WAIT client (2026-12-11)
+
+**Confirmed user request:** submit new supervised LigPrep jobs without `-WAIT`,
+then query their saved JobId and download verified completed results. This avoids
+the long-lived native Python waiting client implicated by repeated gRPC TLS
+`RSA invalid padding` messages; the precise TLS cause remains unconfirmed.
+
+Persist launch intent before submission and JobId as soon as returned. Every new
+submission returns pending, even on zero client exit or existing local output.
+Later independently supervised LigPrep workers use the original installation's
+`jsc info --tree --json`, require the named parent and well-formed job/status rows,
+and wait for every returned job to be terminal before download. Only parent DONE
+plus nonempty downloaded output permits the existing SQLite state commit. Keep
+uncertain launches and failed queries for reconciliation; never resubmit them.
+Saved commands/JobIds, including old WAIT launches, remain authoritative. The
+standalone compatibility API without compound IDs retains synchronous WAIT.
+Scientific parameters, compound identity, CPU/NJOBS policy, driver scheduling and
+other stage behavior stay unchanged. Existing running clients are not interrupted.
+This changes the waiting path, not certificates or TLS verification, and does not
+prove elimination of all handshake errors.
+
 ## Idiomatic Rust sterics refactoring (2026-12-09)
 
 **Confirmed user request:** refactor Rust against the six supplied idiom/error/

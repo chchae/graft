@@ -54,7 +54,11 @@ def test_actual_ligprep_command_uses_four_jobs_per_core_for_all_submission_paths
     monkeypatch.setattr(ligprep_recovery, 'run_or_recover', recover)
     assert _core.run_ligprep_once(Path('/suite'), input_file, tmp_path, host, cpus=cpus,
         compound_ids=ids if durable else None) == tmp_path/'ligprep.maegz'
-    assert calls[0][-5:] == ['-HOST', expected_host, '-NJOBS', str(njobs), '-WAIT']
+    if durable:
+        assert calls[0][-4:] == ['-HOST', expected_host, '-NJOBS', str(njobs)]
+        assert '-WAIT' not in calls[0]
+    else:
+        assert calls[0][-5:] == ['-HOST', expected_host, '-NJOBS', str(njobs), '-WAIT']
     assert '-We,-ph,7.4,-pht,1.0,-ms,2' in calls[0]
     assert calls[0][calls[0].index('-s') + 1] == '1'
     assert '-r' not in calls[0]

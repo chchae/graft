@@ -23,8 +23,9 @@ def run_ligprep_once(schrodinger, input_file, glide_root, host, ph=7.4, pht=1.0,
     print(f'LigPrep pH tol     : {pht}')
     print(f'LigPrep max states : {max_states}')
     print(f'LigPrep max stereo : {max_stereo}')
-    command = [schrodinger / 'ligprep', '-ismi', input_file, '-omae', output_file, '-epik', epik_options, '-s', str(max_stereo), *job_options, '-WAIT']
+    command = [schrodinger / 'ligprep', '-ismi', input_file, '-omae', output_file, '-epik', epik_options, '-s', str(max_stereo), *job_options]
     if compound_ids is None:
+        command.append('-WAIT')  # Retain the standalone synchronous API.
         _legacy.run_command(command, cwd=glide_root)
     else:
         from graft.ligprep_recovery import run_or_recover

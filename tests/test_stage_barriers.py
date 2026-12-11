@@ -86,6 +86,7 @@ def test_ligprep_restart_polls_live_job_then_downloads_completed_output(tmp_path
     monkeypatch.setattr(recovery.subprocess, 'Popen', lambda *a, **kw: pytest.fail('duplicate LigPrep'))
     assert recovery.run_or_recover([], tmp_path, [1], output) is False
     assert len(calls) == 1
+    assert calls[0] == ['/suite/jsc', 'info', '--tree', '--json', 'live']
     status = 'DONE'
     assert recovery.run_or_recover([], tmp_path, [1], output) is True
     assert calls[-1] == ['/suite/jsc', 'download', '--cwd', 'live']
@@ -110,7 +111,8 @@ def test_ligprep_uncertain_launch_and_status_failure_never_reset_or_resubmit(tmp
     assert recovery.load_job(tmp_path) is not None
 
 
-def test_new_ligprep_submission_saves_job_id_before_wait_finishes(tmp_path, monkeypatch):
+@pytest.mark.parametrize('exit_code', [0, 1])
+def test_new_ligprep_submission_saves_job_id_and_needs_native_completion(tmp_path, monkeypatch, exit_code):
     output = tmp_path/'ligprep.maegz'
     class Process:
         def __enter__(self): return self
@@ -120,9 +122,42 @@ def test_new_ligprep_submission_saves_job_id_before_wait_finishes(tmp_path, monk
             yield 'JobId: job-1\n'
             assert recovery.load_job(tmp_path)['job_id'] == 'job-1'
             output.write_text('complete')
-        def wait(self): return 0
+        def wait(self): return exit_code
     monkeypatch.setattr(recovery.subprocess, 'Popen', lambda *a, **kw: Process())
-    assert recovery.run_or_recover(['/suite/ligprep', '-WAIT'], tmp_path, [1], output)
+    assert not recovery.run_or_recover(['/suite/ligprep'], tmp_path, [1], output)
+    assert recovery.load_job(tmp_path)['job_id'] == 'job-1'
+
+
+@pytest.mark.parametrize('exit_code', [0, 1])
+def test_ligprep_launch_without_jobid_retains_uncertain_intent(tmp_path, monkeypatch, exit_code):
+    class Process:
+        stdout = iter(['TLS connection error\n'])
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def wait(self): return exit_code
+    monkeypatch.setattr(recovery.subprocess, 'Popen', lambda *a, **kw: Process())
+    with pytest.raises(recovery.LigPrepReconciliationPending, match='without a saved JobId'):
+        recovery.run_or_recover(['/suite/ligprep'], tmp_path, [1], tmp_path/'output')
+    before = recovery.job_file(tmp_path).read_bytes()
+    monkeypatch.setattr(recovery.subprocess, 'Popen', lambda *a, **kw: pytest.fail('duplicate'))
+    with pytest.raises(recovery.LigPrepReconciliationPending):
+        recovery.run_or_recover(['/suite/ligprep'], tmp_path, [1], tmp_path/'output')
+    assert recovery.job_file(tmp_path).read_bytes() == before
+
+
+@pytest.mark.parametrize('jobs', [[], [{'jobId':'child','status':'DONE'}],
+    [{'jobId':'live'}], [{'jobId':'live','status':'DONE'}, {'status':'DONE'}]])
+def test_ligprep_incomplete_tree_never_downloads_cached_output(tmp_path, monkeypatch, jobs):
+    recovery._save(tmp_path, {'command':['/suite/ligprep'], 'compound_ids':[1], 'job_id':'live'})
+    output = tmp_path/'ligprep.maegz'
+    output.write_text('cached')
+    def query(cmd, **kw):
+        assert cmd[1] == 'info'
+        return SimpleNamespace(stdout='\n'.join(json.dumps(j) for j in jobs))
+    monkeypatch.setattr(recovery.subprocess, 'run', query)
+    with pytest.raises(recovery.LigPrepReconciliationPending, match='Incomplete'):
+        recovery.run_or_recover([], tmp_path, [1], output)
+    assert recovery.load_job(tmp_path)['job_id'] == 'live'
 
 
 def test_prime_gbsa_recovers_job_record_after_scores_committed(tmp_path, monkeypatch):
