@@ -1,5 +1,23 @@
 # Independent Graft reconstruction prompt
 
+## Explicit cancelled Glide recovery (2026-12-13)
+
+**Confirmed user authorization:** retry only EGFR iteration-8 tasks 9127 and
+9159 (40 unscored original compounds), preserving their original JobIds and files.
+Read-only JobServer trees report FAILED / DISAPPEARED_FROM_HPC_QUEUE; matching
+Slurm batches 613167 and 613168 report CANCELLED / 0:9. Cancellation cause and
+actor remain unknown; this is not evidence of license exhaustion.
+
+The explicit stopped-task maintenance API accepts an opt-in scheduler-cancelled
+mode only with matching native batch identity, the above native failure reason,
+Slurm CANCELLED evidence and an entirely terminal native tree. Existing claim,
+score, downstream-selection and timeout guards remain. Hold driver/Glide locks,
+back up SQLite, then requeue only those two tasks; the normal worker claims the
+next attempt and uses ordinary submission fences. Preserve compound rows, scores,
+payloads, kind, attempt history and frozen identities. This is authorized manual
+maintenance, not an automatic retry policy. The preceding runtime is preserved
+under `tmp/glide-cancelled-recovery-20261213/original/src`.
+
 ## LigPrep submission without a persistent WAIT client (2026-12-11)
 
 **Confirmed user request:** submit new supervised LigPrep jobs without `-WAIT`,

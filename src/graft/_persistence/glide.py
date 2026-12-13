@@ -414,11 +414,13 @@ def regroup_unsubmitted_glide_tasks(path, iteration, root, minimum, *, _api):
         return dict(retired_unsubmitted_tasks=len(retired),new_tasks=created,new_task_ids=new_ids)
 
 
-def requeue_stopped_glide_tasks(path, iteration, evidence, *, _api):
+def requeue_stopped_glide_tasks(path, iteration, evidence, *, scheduler_cancelled=False, _api):
     """Explicit maintenance only; caller holds driver/stage locks and native evidence.
 
     Retain old attempts, JobIds and all scientific rows. Never call this as an
     automatic retry policy for arbitrary STOPPED or uncertain native jobs.
+    scheduler_cancelled requires explicit authorization and caller-verified
+    Slurm cancellation evidence matching each FAILED native parent's batch ID.
     """
     import json
     from graft.glide_recovery import load_record, has_timeouts
@@ -434,9 +436,18 @@ def requeue_stopped_glide_tasks(path, iteration, evidence, *, _api):
             seen.add(task_id)
             record = load_record(_api.Path(item['directory']))
             jobs = item['native']
+            status = 'FAILED' if scheduler_cancelled else 'STOPPED'
+            parent = next((j for j in jobs if j.get('jobId') == item['job_id']), {})
+            if scheduler_cancelled:
+                scheduler = item.get('scheduler', {})
+                if (parent.get('statusChangeReason') != 'DISAPPEARED_FROM_HPC_QUEUE'
+                        or not parent.get('batchId')
+                        or scheduler.get('batch_id') != parent['batchId']
+                        or scheduler.get('state') != 'CANCELLED'):
+                    raise RuntimeError('Failed Glide task lacks matching scheduler cancellation evidence')
             if (not record or not record.get('job_id') or record['job_id'] != item['job_id']
                     or has_timeouts(record) or not jobs
-                    or not any(j.get('jobId') == item['job_id'] and j.get('status') == 'STOPPED' for j in jobs)
+                    or parent.get('status') != status
                     or any(j.get('status') not in TERMINAL for j in jobs)):
                 raise RuntimeError('Stopped Glide task lacks verified terminal native identity')
             row = conn.execute('SELECT state,attempts,payload,reference_id FROM glide_license_retry '
@@ -452,7 +463,9 @@ def requeue_stopped_glide_tasks(path, iteration, evidence, *, _api):
                            and (r[1], r[3]) != (_api.State.FAILED, 'glide') for r in members)):
                 raise RuntimeError('Stopped Glide task contains scored or incompatible compounds')
             conn.execute("UPDATE glide_license_retry SET state='pending',not_before=0,last_error=? WHERE id=?",
-                         ('Explicit restart after verified native STOPPED; previous JobId='+item['job_id'], task_id))
+                         (f'Explicit restart after verified native {status}'
+                          + (' / scheduler CANCELLED' if scheduler_cancelled else '')
+                          + '; previous JobId='+item['job_id'], task_id))
     return len(seen)
 
 

@@ -880,10 +880,15 @@ def regroup_unsubmitted_glide_tasks(path, iteration, root, minimum):
     return glide.regroup_unsubmitted_glide_tasks(path, iteration, root, minimum, _api=_compatibility_api)
 
 
-def requeue_stopped_glide_tasks(path, iteration, evidence):
-    'Explicit maintenance only; caller holds driver/stage locks and native evidence.\n\nRetain old attempts, JobIds and all scientific rows. Never call this as an\nautomatic retry policy for arbitrary STOPPED or uncertain native jobs.'
+def requeue_stopped_glide_tasks(path, iteration, evidence, *, scheduler_cancelled=False):
+    """Explicit maintenance under driver/stage locks, retaining attempts/results.
+
+    scheduler_cancelled opts into authorized FAILED-parent recovery with matching
+    Slurm cancellation evidence; never use this as an automatic retry policy.
+    """
     from graft._persistence import glide
-    return glide.requeue_stopped_glide_tasks(path, iteration, evidence, _api=_compatibility_api)
+    return glide.requeue_stopped_glide_tasks(path, iteration, evidence,
+        scheduler_cancelled=scheduler_cancelled, _api=_compatibility_api)
 
 
 def _finish_glide_unscored_inputs(conn, task_id):
