@@ -1,5 +1,30 @@
 # Graft specification
 
+## CReM idle-claim writer contention (2026-12-14)
+
+**Observed runtime evidence:** minute sampling in EGFR iteration 5 found five
+CPU-active native threads at 21:02 with 49,128 accepted molecules, while later
+read-only snapshots still had about 398,000 unselected candidates and hundreds
+of eligible parents. Tail batches shrank to 1–2 candidates under balanced quotas.
+Repeated stack samples found 9–10 of 16 coordinators at BEGIN IMMEDIATE, sharing
+the writer gate between idle claim polling, selection publication and results.
+
+**Implementation repair:** CReM claim polling uses a read-only wait hint when
+planning/selection is outstanding or all quota capacity is already reserved.
+Pending parent/site/batch work bypasses the hint. Stale hints may defer one poll;
+claims, stop/deadline/target transitions and exhaustion remain transactionally
+rechecked. Update parent quotas only when their values change. Preserve quota
+arithmetic, single-owner diversity selection, anchor ordering, batch bounds,
+scientific calculations, atomic claims and durable result/restart behavior.
+This reduces write admission overhead for the existing parallel node pools;
+it does not introduce speculative reservations or parallel diversity decisions.
+
+Existing running workers retain their loaded runtime. Preserve frozen hashes,
+Slurm/native identities and claims; never reset live work to adopt this change.
+The preceding source/tests are retained at
+`tmp/crem-idle-claims-20261214/original`. Actual production CPU occupancy and
+scientific speedup after this repair have not been measured.
+
 ## Explicit cancelled Glide recovery (2026-12-13)
 
 **Confirmed user authorization:** retry only EGFR iteration-8 tasks 9127 and

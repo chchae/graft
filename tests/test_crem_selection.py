@@ -201,6 +201,88 @@ def test_concurrent_claims_have_one_selector_and_reserved_quota(balanced):
         assert conn.execute('SELECT reserved,quota FROM combichem3d_crem_parent WHERE parent_pose=1').fetchone()==(2,2)
 
 
+@pytest.mark.parametrize('phase', ['planning', 'pool', 'selecting', 'reserved'])
+def test_idle_crem_claim_does_not_wait_for_an_unrelated_writer(balanced, phase):
+    db,cfg=balanced
+    if phase=='planning':
+        assert database.growth_claim(db,1,2,101)['kind']=='plan'
+        assert database.growth_claim(db,1,2,102)['kind']=='plan'
+    elif phase=='pool':
+        complete_plans(db)
+        assert database.growth_claim(db,1,2,101)['kind']=='crem_pool'
+    else:
+        prepare_pool(db,cfg)
+        if phase=='selecting':
+            assert database.growth_claim(db,1,2,101)['kind']=='crem_select'
+        else:
+            for _ in range(2):
+                job=database.growth_claim(db,1,2,101)
+                assert job['kind']=='crem_select'
+                run_job(db,cfg,job,time.time()+60)
+                assert database.growth_claim(db,1,2,101)['kind']=='batch'
+    # WAL readers can wait for native work while another owner holds the
+    # writer gate. Former idle polling tried BEGIN IMMEDIATE and blocked here.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with database.connect(db) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            future=pool.submit(database.growth_claim,db,1,2,103)
+            try:
+                assert future.result(timeout=2)=={'kind':'wait'}
+            finally:
+                writer.rollback()
+
+
+def test_selection_publication_is_claimable_after_a_stale_wait_hint(balanced,monkeypatch):
+    from graft._persistence import growth
+    db,cfg=balanced
+    prepare_pool(db,cfg)
+    job=database.growth_claim(db,1,2,101)
+    original=growth._growth_crem_waiting
+    def publish_after_observation(conn,iteration,settings,**kwargs):
+        assert original(conn,iteration,settings,**kwargs)
+        run_job(db,cfg,job,time.time()+60)
+        return True
+    monkeypatch.setattr(growth,'_growth_crem_waiting',publish_after_observation)
+    assert database.growth_claim(db,1,2,102)=={'kind':'wait'}
+    monkeypatch.setattr(growth,'_growth_crem_waiting',original)
+    batch=database.growth_claim(db,1,2,102)
+    assert batch['kind']=='batch'
+    assert (batch['parent_pose'],batch['cursor'],batch['stop'])==(job['parent_pose'],'0','2')
+    # Its reservation is unique even after the read/publication race.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        more=list(pool.map(lambda owner:database.growth_claim(db,1,2,owner),range(200,204)))
+    assert all(j.get('id')!=batch['id'] for j in more)
+
+
+@pytest.mark.parametrize('stop', ['deadline', 'target'])
+def test_idle_hint_cannot_hide_a_stop_transition(balanced,stop):
+    db,cfg=balanced
+    prepare_pool(db,cfg)
+    assert database.growth_claim(db,1,2,101)['kind']=='crem_select'
+    with database.connect(db) as conn:
+        if stop=='deadline':conn.execute('UPDATE combichem3d_run SET deadline=0')
+        else:conn.execute('UPDATE combichem3d_run SET unique_count=4')
+    assert database.growth_claim(db,1,2,102) is None
+    assert database.growth_run_info(db)['stop_reason']==('time_limit' if stop=='deadline' else 'target_count')
+
+
+def test_repeated_selection_keeps_unchanged_parent_quotas_unwritten(balanced):
+    db,cfg=balanced
+    prepare_pool(db,cfg)
+    job=database.growth_claim(db,1,2,101)
+    run_job(db,cfg,job,time.time()+60)
+    assert database.growth_claim(db,1,2,101)['kind']=='batch'
+    with database.connect(db) as conn:
+        conn.execute('CREATE TABLE quota_writes (parent INTEGER)')
+        conn.execute('CREATE TRIGGER record_quota_update AFTER UPDATE OF quota ON combichem3d_crem_parent '
+                     'BEGIN INSERT INTO quota_writes VALUES (NEW.parent_pose); END')
+    second=database.growth_claim(db,1,2,102)
+    assert second['kind']=='crem_select' and second['parent_pose']!=job['parent_pose']
+    with database.connect(db) as conn:
+        assert conn.execute('SELECT * FROM quota_writes').fetchall()==[]
+        assert conn.execute('SELECT quota FROM combichem3d_crem_parent ORDER BY parent_pose').fetchall()==[(2,),(2,)]
+
+
 def test_pool_publication_is_atomic_and_rejects_changed_operations(balanced):
     db,cfg=balanced
     complete_plans(db)

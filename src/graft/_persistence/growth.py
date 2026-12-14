@@ -244,20 +244,46 @@ def _growth_crem_claim(conn, iteration, batch_size, owner, settings, *, _api):
         return dict(kind='batch', id=row[0], parent_pose=row[1], cursor=row[2], stop=row[3])
     if state in ('building', 'selecting'):
         return dict(kind='wait')
-    parents = conn.execute('SELECT parent_pose,accepted,reserved,remaining FROM combichem3d_crem_parent ORDER BY parent_pose').fetchall()
+    parents = conn.execute('SELECT parent_pose,accepted,reserved,remaining,quota FROM combichem3d_crem_parent ORDER BY parent_pose').fetchall()
     from graft.chemistry.combichem3d.crem_selection import balanced_targets
-    quotas = balanced_targets([(p, a+r, left) for p, a, r, left in parents], settings['target-count'])
-    conn.executemany('UPDATE combichem3d_crem_parent SET quota=? WHERE parent_pose=?', ((q,p) for p,q in quotas.items()))
-    eligible = [(a+r,p,min(batch_size,quotas[p]-a-r,left)) for p,a,r,left in parents if left and quotas[p]>a+r]
+    quotas = balanced_targets([(p, a+r, left) for p, a, r, left, q in parents], settings['target-count'])
+    conn.executemany('UPDATE combichem3d_crem_parent SET quota=? WHERE parent_pose=?',
+                     ((quotas[p],p) for p,a,r,left,q in parents if quotas[p]!=q))
+    eligible = [(a+r,p,min(batch_size,quotas[p]-a-r,left)) for p,a,r,left,q in parents if left and quotas[p]>a+r]
     if eligible:
         _, parent, count = min(eligible)
         token = uuid.uuid4().hex
         conn.execute("UPDATE combichem3d_crem_selection SET state='selecting',owner=?,token=? WHERE id=1", (owner, token))
         return dict(kind='crem_select', parent_pose=parent, count=count, token=token, iteration=iteration)
-    if any(r for p,a,r,left in parents):
+    if any(r for p,a,r,left,q in parents):
         return dict(kind='wait')
     # No outstanding selections/calculations and no usable unselected quota.
     return None
+
+
+def _growth_crem_waiting(conn, iteration, settings, *, _api):
+    """A stale read may defer one poll, never authorize a claim or completion."""
+    if conn.execute('SELECT 1 FROM combichem3d_pose WHERE generated=0 AND plan_state=? LIMIT 1',
+                    (_api.Growth.PENDING,)).fetchone():
+        return False
+    if conn.execute("SELECT 1 FROM combichem3d_crem_site WHERE state='pending' LIMIT 1").fetchone():
+        return False
+    if conn.execute('SELECT 1 FROM combichem3d_batch WHERE iteration=? AND state=? LIMIT 1',
+                    (iteration, _api.Growth.PENDING)).fetchone():
+        return False
+    if conn.execute('SELECT 1 FROM combichem3d_pose WHERE generated=0 AND plan_state=? LIMIT 1',
+                    (_api.Growth.RUNNING,)).fetchone():
+        return True
+    state = conn.execute('SELECT state FROM combichem3d_crem_selection WHERE id=1').fetchone()[0]
+    if state in ('building', 'selecting'):
+        return True
+    if state != 'ready':
+        return False
+    parents = conn.execute('SELECT parent_pose,accepted,reserved,remaining FROM combichem3d_crem_parent ORDER BY parent_pose').fetchall()
+    from graft.chemistry.combichem3d.crem_selection import balanced_targets
+    quotas = balanced_targets([(p,a+r,left) for p,a,r,left in parents], settings['target-count'])
+    return (any(r for p,a,r,left in parents)
+            and not any(left and quotas[p]>a+r for p,a,r,left in parents))
 
 
 def growth_crem_pool_input(path, token, *, _api):
@@ -365,9 +391,18 @@ def growth_claim(path, iteration, batch_size, owner, *, _api):
     """Allocate bounded ordinal ranges atomically; never materialize a product."""
     import json
     with _api.growth_connection(path) as conn:
-        run = conn.execute('SELECT stop_reason,deadline,settings FROM combichem3d_run WHERE id=1').fetchone()
+        run = conn.execute('SELECT stop_reason,deadline,settings,unique_count FROM combichem3d_run WHERE id=1').fetchone()
         selection_settings = json.loads(run[2])
         if selection_settings.get('crem-selection'):
+            # Polls must not compete with the selector/result writer for a
+            # SQLite write reservation when there is nothing to claim. Real
+            # claims and stop/completion decisions are rechecked below under
+            # BEGIN IMMEDIATE, preserving atomic ownership and recovery.
+            if (not run[0] and _api.time.time()<run[1]
+                    and not (selection_settings['stop-mode']=='target'
+                             and run[3]>=selection_settings['target-count'])
+                    and _growth_crem_waiting(conn, iteration, selection_settings, _api=_api)):
+                return dict(kind='wait')
             conn.execute('BEGIN IMMEDIATE')
             if _api._growth_stop(conn):
                 return None
