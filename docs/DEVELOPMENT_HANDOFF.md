@@ -1,5 +1,48 @@
 # Graft Development Handoff
 
+## CReM indexed admission and compact batch transport (2026-12-15)
+
+**Confirmed user request:** implement the three reviewed improvements: indexed
+parent-state queries, single-pick atomic admission, and smaller batch payloads.
+
+**Observed evidence:** iteration-9 parent-state queries scanned all generated
+poses as well as original parents; late samples took about 80–110ms per query.
+Small batches repeatedly paid separate selection/publication/claim costs and
+sent roughly 180–190KB parent plans containing hundreds of unused operations.
+
+**Implementation repair:** add a partial `(plan_state,id) WHERE generated=0`
+index on new growth DBs and during compatible non-destructive initialization.
+Keep source/fingerprint validation before migration; never reset claims/results.
+For one-candidate selections only, the existing MaxMin picker pins the same first
+quality-ranked candidate. Select that ID, validate/freeze its original operation
+and ordinal, reserve quota and claim its batch in one write transaction. Existing
+pending batches retain FIFO priority; an active global selector is never bypassed.
+Multi-pick diversity/anchor handling, exact quotas, target/deadline checks and
+restart semantics remain unchanged. Publication validation has a shared internal
+transaction helper; the public publication API retains its existing behavior.
+
+Compact only outgoing CReM batch plans. Retain the selected operation objects,
+including source_ordinal, with a small null-padded order list preserving original
+ordinal indexing for existing native readers. Keep full-precision molblock/history,
+seeds, branch identity, reports and result ordinals unchanged. Never overwrite
+frozen SQLite plans. Local parent plan loading still reads the saved full plan;
+this change reduces transport/receiver decoding, not all local read costs.
+Legacy combination plans and native scientific evaluation remain unchanged.
+
+Original source/tests are preserved at `tmp/crem-admission-20261215/original`.
+Existing native jobs, saved hashes, uncertain launches and live claims are not
+rewritten/reset to deploy this source. Changes apply to compatible new starts;
+production throughput/CPU utilization after this repair remains unmeasured.
+
+**Verification:** full suite: 3,597 passed, 8 skipped; compileall and package/CLI
+imports passed. Regression coverage includes concurrent admission, rollback,
+restart recovery, FIFO/selector exclusion, non-destructive index migration and
+real local native report/pose/history parity with compact plans. Isolated
+before/after admission selected the same ID/ordinal with three write transactions
+reduced to one. Read-only iteration-9 saved-plan measurement reduced a one-item
+payload from 174,499 to 2,095 JSON bytes. These checks do not establish production
+speedup or validate external scientific programs.
+
 ## Slurm result priority and atomic final batch flush (2026-12-15)
 
 **Confirmed user request:** service received results before new work admission,

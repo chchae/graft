@@ -7,6 +7,25 @@ from graft.chemistry.combichem3d.library import combination_at
 from graft.chemistry.combichem3d.search import search
 
 
+def batch_plan(plan, cursor, stop):
+    """Send selected CReM operations with the original native ordinal indexing.
+
+    Null prefix entries preserve existing readers and original seed/branch IDs;
+    they are never evaluated. No frozen plan or full-precision history changes.
+    """
+    if plan.get('kind')!='crem_single_addition':
+        return plan
+    operations = plan['operations']
+    order = plan.get('order', range(len(operations)))
+    if cursor<0 or stop<cursor or stop>len(order):
+        raise ValueError('CReM batch range is outside its frozen plan')
+    selected = order[cursor:stop]
+    if any(type(i) is not int or i<0 or i>=len(operations) for i in selected):
+        raise ValueError('CReM batch references an invalid frozen operation')
+    return dict(plan, operations=[operations[i] for i in selected],
+                order=[None]*cursor+list(range(stop-cursor)))
+
+
 def evaluate_product(parent, history, plan, ordinal, cfg, checker, evaluator,
                      deadline, references=None, *, search_fn=search):
     from graft.stages.combichem_3d import stable_seed, serial_report

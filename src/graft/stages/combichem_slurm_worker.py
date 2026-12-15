@@ -47,7 +47,9 @@ def calculate(client, slot, job, row, deadline, events):
             if report!=last[0]:checkpoint(report)
             events.put(('site_result',slot,report))
             return
-        request = dict(kind='batch',molblock=row['molblock'],history=row['history'],plan=row['plan'],
+        from graft.stages.combichem_product import batch_plan
+        request = dict(kind='batch',molblock=row['molblock'],history=row['history'],
+                       plan=batch_plan(row['plan'],int(job['cursor']),int(job['stop'])),
                        cursor=int(job['cursor']),stop=int(job['stop']),deadline=deadline)
         next_ordinal = request['cursor']
         def receive(value):
