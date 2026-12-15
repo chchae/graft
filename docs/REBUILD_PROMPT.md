@@ -1,5 +1,39 @@
 # Independent Graft reconstruction prompt
 
+## Slurm result priority and atomic final batch flush (2026-12-15)
+
+**Confirmed user request:** service received results before new work admission,
+apply related safe improvements, then commit and push the implementation.
+
+**Observed runtime evidence:** iteration 8 used about 13 of 384 allocated CPU
+cores. Non-blocking stack dumps found 35 reader threads across four claim owners
+blocked publishing to full result queues while main threads contended for SQLite
+claims/writes. The preceding idle-read repair was already loaded. Small quota
+batches still generated repeated claim, save and finalization transactions.
+
+**Implementation repair:** each Slurm owner drains up to one queue capacity of
+already-received events before admission, checking for newly arrived events
+between claims/selections. Preserve stop checks, FIFO/per-slot ordinal order,
+planning barriers, bounded queues and the existing blocking wait when no event
+is ready. Only the owner persists results and releases slots after verified
+native completion. Error/shutdown paths retain their durable drain/recovery.
+
+After a verified native done/interrupted marker, buffered results and conditional
+batch finalization share the existing atomic DB operation. Already-flushed batches
+retain their ordinary finalization transaction. Partial native batches remain
+claimed at the committed cursor; storage failures retain journals, and replay is
+idempotent. The separate legacy result writer keeps its existing lifecycle.
+
+Keep all scientific calculations, seeds, quotas, target limits, global diversity
+selection rules and frozen candidate ordinals unchanged. Admission timing changes;
+previously uncommitted results may become visible to future selections earlier.
+Identical newly selected sets under different concurrent completion orders are
+not claimed. Production CPU occupancy/throughput improvement is unmeasured.
+
+Preserve existing jobs, fingerprints, claims and scientific results; no live
+worker is restarted or reset to adopt this source. Original source/tests are
+retained under `tmp/crem-result-drain-20261215/original` for frozen-run recovery.
+
 ## CReM idle-claim writer contention (2026-12-14)
 
 **Observed runtime evidence:** minute sampling in EGFR iteration 5 found five

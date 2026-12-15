@@ -50,6 +50,72 @@ def test_sixteen_results_use_one_transaction_and_replay_is_idempotent(project, m
     assert database.growth_rows(db, 'combichem3d_batch')[0]['cursor'] == '16'
 
 
+@pytest.mark.parametrize('already_flushed',[False,True])
+def test_native_completion_finishes_buffered_results_atomically(project,monkeypatch,already_flushed):
+    from graft.stages.combichem_slurm_worker import finish_received
+    db,job,cfg=project
+    buffer=buffering.ResultBuffer(db,job,cfg | {'result-buffer-size':64,'result-buffer-seconds':1000})
+    for ordinal in range(16):buffer.append(ordinal,report(),None)
+    if already_flushed:buffer.flush()
+    connect=database.connect;transactions=[]
+    def observed(path):
+        conn=connect(path)
+        conn.set_trace_callback(lambda sql:transactions.append(sql) if sql in ('BEGIN IMMEDIATE','COMMIT') else None)
+        return conn
+    monkeypatch.setattr(database,'connect',observed)
+    finish_received(db,'done',job,buffer,None)
+    assert transactions.count('COMMIT')==1
+    assert database.growth_run_info(db)['attempted']==16
+    assert database.growth_rows(db,'combichem3d_batch')[0]['state']=='done'
+    assert not buffer.path.exists()
+
+
+def test_coalesced_finish_crash_recovers_without_duplicate_results(project,monkeypatch):
+    from graft.stages.combichem_slurm_worker import finish_received
+    db,job,cfg=project
+    buffer=buffering.ResultBuffer(db,job,cfg | {'result-buffer-size':64,'result-buffer-seconds':1000})
+    for ordinal in range(16):buffer.append(ordinal,report(),None)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path,'unlink',lambda *a:(_ for _ in ()).throw(OSError('after commit')))
+        with pytest.raises(OSError,match='after commit'):
+            finish_received(db,'done',job,buffer,None)
+    assert buffer.path.exists()
+    assert database.growth_rows(db,'combichem3d_batch')[0]['state']=='done'
+    buffering.recover(db)
+    assert database.growth_run_info(db)['attempted']==16
+    assert len(database.growth_rows(db,'combichem3d_attempt'))==16
+    assert not buffer.path.exists()
+
+
+def test_coalesced_finish_failure_rolls_back_and_retains_journal(project,monkeypatch):
+    from graft.stages.combichem_slurm_worker import finish_received
+    db,job,cfg=project
+    buffer=buffering.ResultBuffer(db,job,cfg | {'result-buffer-size':64,'result-buffer-seconds':1000})
+    for ordinal in range(16):buffer.append(ordinal,report(),None)
+    with monkeypatch.context() as patch:
+        patch.setattr(database,'_growth_finish_batch',lambda *a:(_ for _ in ()).throw(OSError('finish unavailable')))
+        with pytest.raises(OSError,match='finish unavailable'):
+            finish_received(db,'done',job,buffer,None)
+    assert buffer.path.exists()
+    assert database.growth_run_info(db)['attempted']==0
+    assert database.growth_rows(db,'combichem3d_batch')[0]['state']=='running'
+    buffering.recover(db)
+    assert database.growth_run_info(db)['attempted']==16
+    assert database.growth_rows(db,'combichem3d_batch')[0]['state']=='done'
+
+
+def test_interrupted_native_batch_keeps_uncomputed_tail_claimed(project):
+    from graft.stages.combichem_slurm_worker import finish_received
+    db,job,cfg=project
+    buffer=buffering.ResultBuffer(db,job,cfg | {'result-buffer-seconds':1000})
+    for ordinal in range(3):buffer.append(ordinal,report(),None)
+    finish_received(db,'done',job,buffer,None)
+    assert database.growth_run_info(db)['attempted']==3
+    batch=database.growth_rows(db,'combichem3d_batch')[0]
+    assert (batch['cursor'],batch['stop'],batch['state'])==('3','16','running')
+    assert not buffer.path.exists()
+
+
 def test_failed_bulk_transaction_rolls_back_every_result_then_retries(project, monkeypatch):
     db, job, _ = project
     writes = []

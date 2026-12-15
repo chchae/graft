@@ -1,7 +1,7 @@
 """Bounded local claim owners multiplex pure Slurm batches; only owners write DB."""
 from concurrent.futures import ThreadPoolExecutor
 import os
-from queue import Queue
+from queue import Empty, Queue
 import signal
 import time
 import traceback
@@ -80,9 +80,13 @@ def persist_streamed(kind, job, buffer, value):
 
 
 def finish_received(db, kind, job, buffer, value):
+    if kind=='done':
+        # Native completion is verified before coalescing the final buffered
+        # products and batch finalization into one owner transaction.
+        buffer.flush(finish=True)
+        return
     buffer.__exit__(None,None,None)
-    if kind=='done':database.growth_finish_batch(db,job)
-    elif kind=='site_result':
+    if kind=='site_result':
         if value.get('budget_interrupted'):
             database.growth_request_stop(db,'time_limit')
         else:database.growth_finish_crem_site(db,job)
@@ -150,17 +154,45 @@ def worker_loop(db, cfg, iteration):
         else:
             raise ValueError(f'Unexpected planning job: {job["kind"]}')
 
+    def receive(event):
+        nonlocal failure
+        kind,slot,value = event
+        if not persist_streamed(kind,active[slot],buffers[slot],value):
+            # Remove a consumed terminal message before persistence: if that
+            # write fails, recovery retains its journal/claim, and the error
+            # drain must not wait for a second terminal message for this slot.
+            buffer,job = buffers.pop(slot),active.pop(slot)
+            finish_received(db,kind,job,buffer,value)
+            if kind not in ('done','site_result'):
+                failure = failure or value
+                database.growth_request_stop(db,'worker_error')
+            available.append(slot)
+
     logger.info('Slurm local claim owner=%s calculator_slots=%s hosts=%s',os.getpid(),len(clients),hosts)
     try:
         with ThreadPoolExecutor(max_workers=len(clients)) as executor:
             try:
                 while True:
+                    # Bound each pass by the queue capacity so stop checks are
+                    # serviced even while readers continuously publish results.
+                    # Process received work before contending for a new claim.
+                    for _ in range(events.maxsize):
+                        try:
+                            event = events.get_nowait()
+                        except Empty:
+                            break
+                        receive(event)
                     stopping = failure is not None or database.growth_should_stop(db)
                     if deferred is not None and not active and not stopping:
                         bookkeeping(deferred)
                         deferred = None
                     exhausted = False
                     while available and deferred is None and not stopping:
+                        # Results may arrive during a claim or synchronous
+                        # selection. Yield between admissions, not only after
+                        # all available calculator slots have been filled.
+                        if not events.empty():
+                            break
                         job = database.growth_claim(db,iteration,cfg['batch-size'],os.getpid())
                         if job is None:
                             exhausted = True
@@ -193,14 +225,7 @@ def worker_loop(db, cfg, iteration):
                         if stopping or exhausted:break
                         if deferred is None:time.sleep(.05)
                         continue
-                    kind,slot,value = events.get()
-                    if not persist_streamed(kind,active[slot],buffers[slot],value):
-                        buffer,job = buffers.pop(slot),active.pop(slot)
-                        finish_received(db,kind,job,buffer,value)
-                        if kind not in ('done','site_result'):
-                            failure = failure or value
-                            database.growth_request_stop(db,'worker_error')
-                        available.append(slot)
+                    receive(events.get())
             except BaseException:
                 # Drain network readers before executor shutdown. A full event
                 # queue must never deadlock shutdown or discard received poses.

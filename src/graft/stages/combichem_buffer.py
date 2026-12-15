@@ -58,16 +58,23 @@ class ResultBuffer:
         if self.writer is None and (len(self.records) >= self.limit or time.monotonic() - self.started >= self.interval):
             self.flush()
 
-    def flush(self):
+    def flush(self, *, finish=False):
         if self.writer is not None:
+            if finish:
+                raise RuntimeError('Native batch finalization requires its claim owner')
             if not self.submitted:
                 from graft.stages.combichem_writer import submit
                 submit(self, self.writer)
                 self.submitted = True
             return
         if not self.records:
+            if finish:
+                database.growth_finish_batch(self.db, self.batch)
             return
-        database.growth_save_attempts(self.db, self.batch, self.records)
+        if finish:
+            database.growth_save_attempts(self.db, self.batch, self.records, finish=True)
+        else:
+            database.growth_save_attempts(self.db, self.batch, self.records)
         # If killed after commit but before unlink, replay deduplicates ordinals.
         self.path.unlink()
         _sync_directory(self.path.parent)
