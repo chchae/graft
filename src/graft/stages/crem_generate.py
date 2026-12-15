@@ -49,7 +49,7 @@ def _fingerprint(cfg, parents):
     frozen['implementation'] = {p.name:growth.file_sha256(p) for p in sorted(source.glob('*.py'))}
     for name in ('fingerprints.py', 'property_values.py'):
         frozen['implementation']['chemistry/'+name] = growth.file_sha256(source.parent/name)
-    for filename in ('crem_generate.py','crem_selection.py','combichem_3d.py','combichem_product.py','combichem_buffer.py'):
+    for filename in ('crem_generate.py','crem_parent_pose.py','crem_selection.py','combichem_3d.py','combichem_product.py','combichem_buffer.py'):
         frozen['implementation'][filename] = growth.file_sha256(Path(__file__).with_name(filename))
     if cfg.get('execution-backend')=='slurm':
         for filename in ('combichem_slurm.py','combichem_slurm_control.py','combichem_slurm_pool.py',

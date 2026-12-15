@@ -1,5 +1,39 @@
 # Independent Graft reconstruction prompt
 
+## Parallel parent pose mapping and completed-result reuse (2026-12-16)
+
+**Confirmed user request:** parallelize independent parent pose mappings, reuse
+completed calculations after interruption, and report progress/timing.
+**Observed evidence:** iteration 11 selected 825 parents; the generate process
+used about one CPU in RDKit FMCS before Slurm allocation, with no growth DB yet.
+
+Use top-level `mcs-cpus` (positive integer, default 32), bounded by local CPU
+affinity and missing parents. Spawn pure calculator subprocesses with native
+BLAS/OpenMP thread limits of one. The generation stage alone reads/writes SQLite;
+calculators never open workflow databases or submit native jobs. Admit at most
+one task per calculator, persist successful results in completion order, and
+return parents in the original elite order. On a calculation error, stop new
+admission, collect/persist already dispatched successes, then fail the stage.
+
+Store completed mappings in an additive project SQLite table with compound
+foreign keys and payload checksums. Reuse only identical parent structure/history,
+full-precision docking pose, Glide source hash/score, timeout, RDKit version and
+mapping/chemistry source hashes. Ignore only SDF informational/comment headers.
+CPU count is operational. Keep corrupted/conflicting results and fail closed;
+never overwrite a completed mapping or cache a failed calculation. Revalidate
+native export identities/scores and refresh export-path/checksum provenance on
+reuse. Cache availability does not establish completion of the generation stage.
+
+Preserve mapping algorithms, chirality, core constraints, tie order and existing
+MCS timeout/fallback policy. Serialize coordinates as doubles. Wall-clock MCS
+cutoffs remain scheduling-sensitive; identical timeout outcomes or production
+speedup are not established. Log dispatch/completion/CMPID, per-parent elapsed
+time and policy, progress, cache hits and ten-second waiting snapshots.
+Include parent-mapping orchestration in new generation fingerprints; do not
+rewrite saved fingerprints, live jobs, claims or scientific results. Existing
+processes retain their loaded code. Original source/tests are archived under
+`tmp/crem-parent-parallel-20261216/original`.
+
 ## CReM indexed admission and compact batch transport (2026-12-15)
 
 **Confirmed user request:** implement the three reviewed improvements: indexed

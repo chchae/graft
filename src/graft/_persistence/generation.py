@@ -246,6 +246,50 @@ def crem_parent_docking_scores(path, iteration, ids, *, _api):
     return scores
 
 
+def crem_parent_mapping_cache(path, iteration, *, _api):
+    """Only completed, checksummed calculations are reusable; no native claims."""
+    import hashlib
+    import json
+    with _api.connect(path) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='crem_parent_mapping'").fetchone():
+            return {}
+        rows = conn.execute('SELECT fingerprint,compound_id,result,sha256 FROM crem_parent_mapping WHERE iteration=?',
+                            (iteration,)).fetchall()
+    results = {}
+    for key, cid, payload, checksum in rows:
+        if hashlib.sha256(payload.encode()).hexdigest() != checksum:
+            raise RuntimeError(f'Corrupt completed parent mapping for CMPID_{cid}; results retained')
+        result = json.loads(payload)
+        if result['compound_id'] != cid:
+            raise RuntimeError(f'Parent mapping identity mismatch for CMPID_{cid}; results retained')
+        results[key] = result
+    return results
+
+
+def save_crem_parent_mapping(path, iteration, fingerprint, compound_id, result, *, _api):
+    """Stage owner persists each pure calculation before admitting more work."""
+    import hashlib
+    import json
+    if result['compound_id'] != compound_id:
+        raise ValueError('Parent mapping result changed compound identity')
+    payload = json.dumps(result, sort_keys=True, allow_nan=False)
+    checksum = hashlib.sha256(payload.encode()).hexdigest()
+    with _api.connect(path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute('CREATE TABLE IF NOT EXISTS crem_parent_mapping ('
+                     'iteration INTEGER NOT NULL,fingerprint TEXT NOT NULL,'
+                     'compound_id INTEGER NOT NULL REFERENCES compound(id),'
+                     'result TEXT NOT NULL,sha256 TEXT NOT NULL,PRIMARY KEY(iteration,fingerprint))')
+        saved = conn.execute('SELECT compound_id,result,sha256 FROM crem_parent_mapping WHERE iteration=? AND fingerprint=?',
+                             (iteration,fingerprint)).fetchone()
+        if saved:
+            if saved != (compound_id,payload,checksum):
+                raise RuntimeError('Completed parent mapping changed; existing result retained')
+            return
+        conn.execute('INSERT INTO crem_parent_mapping VALUES (?,?,?,?,?)',
+                     (iteration,fingerprint,compound_id,payload,checksum))
+
+
 def crem_glide_references(path, iteration, *, _api):
     """Read only the immutable parent-specific protocol; legacy plans keep their inputs."""
     saved = _api.crem_generation(path, iteration)

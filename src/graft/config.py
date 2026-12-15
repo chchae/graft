@@ -581,6 +581,7 @@ def prime_gbsa_flexdist(config: dict[str, Any]) -> float:
 def generation_settings(config: dict[str, Any], base: Path) -> dict[str, Any]:
     """Select the generator without requiring a REINVENT runtime for combichem."""
     mcs_timeout = _require_positive_int(config.get('mcs-timeout', 60), 'mcs-timeout', ' in seconds')
+    mcs_cpus = _require_positive_int(config.get('mcs-cpus', 32), 'mcs-cpus')
     value = config.get('sidechain-library')
     if value is not None and (not isinstance(value, str) or not value.strip()):
         raise ValueError('sidechain-library must be a nonempty local path')
@@ -613,6 +614,7 @@ def generation_settings(config: dict[str, Any], base: Path) -> dict[str, Any]:
         raise ValueError('generation-method and sidechain-library disagree')
     return {'sidechain_library': library,
             'mcs_timeout': mcs_timeout,
+            'mcs_cpus': mcs_cpus,
             'sidechain_max_heavy_atoms': maximum,
             'generation_method': method,
             'sample_size': int(batch)}

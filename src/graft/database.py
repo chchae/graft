@@ -309,6 +309,16 @@ def crem_parent_docking_scores(path, iteration, ids):
     return generation.crem_parent_docking_scores(path, iteration, ids, _api=_compatibility_api)
 
 
+def crem_parent_mapping_cache(path, iteration):
+    from graft._persistence import generation
+    return generation.crem_parent_mapping_cache(path, iteration, _api=_compatibility_api)
+
+
+def save_crem_parent_mapping(path, iteration, fingerprint, compound_id, result):
+    from graft._persistence import generation
+    return generation.save_crem_parent_mapping(path, iteration, fingerprint, compound_id, result, _api=_compatibility_api)
+
+
 def crem_glide_references(path, iteration):
     'Read only the immutable parent-specific protocol; legacy plans keep their inputs.'
     from graft._persistence import generation
