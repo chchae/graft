@@ -109,7 +109,8 @@ def _native_recovery_command(command, directory, timeout):
         raise JobStatusUnavailable(f'Glide jsc {command[1]} unavailable: {native_error_message(exc)}') from exc
 
 
-def _enforce_tree_timeout(suite, directory, record, timeout_seconds, *, jobs=None, compound_count=None):
+def _enforce_tree_timeout(suite, directory, record, timeout_seconds, *,
+                          jobs=None, compound_count=None, job_label=None):
     """Stop a timed-out native tree; retain claims until every job terminates."""
     if not record or not record.get('job_id'):
         return None
@@ -140,7 +141,7 @@ def _enforce_tree_timeout(suite, directory, record, timeout_seconds, *, jobs=Non
         record['timeout_stop_sent_at'] = now
         save_record(directory, record)
         from graft.stages._formatters import glide_timeout_message
-        print(glide_timeout_message(record['job_id'], record['timeout_seconds'],
+        print(glide_timeout_message(job_label or record['job_id'], record['timeout_seconds'],
                                     compound_count=compound_count), flush=True)
     return 'RUNNING'
 
@@ -157,7 +158,8 @@ def _started_at(job):
         return None
 
 
-def enforce_timeout(suite, directory, record, timeout_seconds, *, jobs=None, compound_count=None):
+def enforce_timeout(suite, directory, record, timeout_seconds, *,
+                    jobs=None, compound_count=None, job_label=None):
     """Stop only overrun computing children, allowing their parent to merge.
 
     Older durable whole-tree stop intents retain their original reconciliation.
@@ -167,7 +169,7 @@ def enforce_timeout(suite, directory, record, timeout_seconds, *, jobs=None, com
         return None
     if record.get('timeout_requested_at'):
         return _enforce_tree_timeout(suite, directory, record, timeout_seconds,
-                                     jobs=jobs, compound_count=compound_count)
+                                     jobs=jobs, compound_count=compound_count, job_label=job_label)
     intents = record.get('subjob_timeouts', {})
     if timeout_seconds <= 0 and not intents:
         return None
@@ -185,7 +187,7 @@ def enforce_timeout(suite, directory, record, timeout_seconds, *, jobs=None, com
                 timeout_seconds <= 0 or time.time()-started < timeout_seconds):
             return None
         return _enforce_tree_timeout(suite, directory, record, timeout_seconds,
-                                     jobs=jobs, compound_count=compound_count)
+                                     jobs=jobs, compound_count=compound_count, job_label=job_label)
 
     now = time.time()
     limit = record.get('timeout_seconds', timeout_seconds)
@@ -225,11 +227,11 @@ def enforce_timeout(suite, directory, record, timeout_seconds, *, jobs=None, com
 
 
 def group_status(suite, directory, log_file, output_file, live=None, timeout_seconds=0, *,
-                 jobs=None, compound_count=None):
+                 jobs=None, compound_count=None, job_label=None):
     """Return a native status, UNKNOWN, or None for an unsubmitted group."""
     try:
         return _group_status(suite, directory, log_file, output_file, live, timeout_seconds,
-                             jobs=jobs, compound_count=compound_count)
+                             jobs=jobs, compound_count=compound_count, job_label=job_label)
     except (JobStatusUnavailable, subprocess.SubprocessError) as exc:
         print(f'[WARNING] Glide {Path(directory).name}: native status/recovery unavailable; '
               f'keeping UNKNOWN for retry: {native_error_message(exc)}', flush=True)
@@ -237,7 +239,7 @@ def group_status(suite, directory, log_file, output_file, live=None, timeout_sec
 
 
 def _group_status(suite, directory, log_file, output_file, live=None, timeout_seconds=0, *,
-                  jobs=None, compound_count=None):
+                  jobs=None, compound_count=None, job_label=None):
     directory = Path(directory)
     live = active_jobs(suite) if live is None else live
     matches = [j for j in live if job_kind(j) == 'glide' and
@@ -258,7 +260,7 @@ def _group_status(suite, directory, log_file, output_file, live=None, timeout_se
         if record and record.get('job_id') and (timeout_seconds > 0 or has_timeouts(record)):
             jobs = job_details(suite, record['job_id'], directory)
         timeout_status = enforce_timeout(suite, directory, record, timeout_seconds,
-                                         jobs=jobs, compound_count=compound_count)
+                                         jobs=jobs, compound_count=compound_count, job_label=job_label)
         if timeout_status is not None and timeout_status != 'STOPPED':
             return timeout_status
         if timeout_status != 'STOPPED':
@@ -274,7 +276,7 @@ def _group_status(suite, directory, log_file, output_file, live=None, timeout_se
             return 'UNKNOWN'  # Never repeat an uncertain launch.
         jobs = job_details(suite, record['job_id'], directory) if jobs is None else jobs
         timeout_status = enforce_timeout(suite, directory, record, timeout_seconds,
-                                         jobs=jobs, compound_count=compound_count)
+                                         jobs=jobs, compound_count=compound_count, job_label=job_label)
         if timeout_status is not None:
             return timeout_status
         if any(j.get('status') not in TERMINAL for j in jobs):

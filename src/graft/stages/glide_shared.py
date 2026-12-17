@@ -94,7 +94,8 @@ def reconcile(args, iteration, root, merger, merge_best, *, wakeup=None):
         log, output = output_paths(folder)
         status = group_status(args.schrodinger, folder, log, output, [],
                               timeout_seconds=getattr(args, 'glide_job_timeout', 1800), jobs=rows,
-                              compound_count=len(set(task['payload']['ids'])))
+                              compound_count=len(set(task['payload']['ids'])),
+                              job_label=f"task {task['id']}")
         if status not in TERMINAL:
             continue
         record = load_record(folder)

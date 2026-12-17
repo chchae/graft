@@ -290,7 +290,7 @@ def test_runtime_feedback_only_changes_new_plans(shared_project):
     assert database.glide_shared_references(args.db_path,1)=={10}
 
 
-def test_serial_timeout_log_counts_original_compounds(shared_project, monkeypatch, capsys):
+def test_serial_timeout_log_shows_task_and_original_compounds(shared_project, monkeypatch, capsys):
     args, root, _, _, _ = shared_project
     shared.service_pass(args, 1, root, 'merger', lambda *a: None)
     tasks = database.glide_license_retries(args.db_path, 1, state='running')
@@ -309,7 +309,8 @@ def test_serial_timeout_log_counts_original_compounds(shared_project, monkeypatc
     shared.reconcile(args, 1, root, 'merger', lambda *a: None)
 
     assert [command[1:] for command in calls] == [['stop', job_id]]
-    assert f'Glide {job_id}: 1800s timeout (compounds=1); stopping.' in capsys.readouterr().out
+    lines = [line for line in capsys.readouterr().out.splitlines() if 'timeout' in line]
+    assert lines == [f"Glide task {task['id']}: 1800s timeout (compounds=1); stopping."]
 
 
 def test_timed_out_serial_batch_imports_fresh_partial_poses(shared_project,monkeypatch):
