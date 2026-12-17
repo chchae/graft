@@ -290,6 +290,28 @@ def test_runtime_feedback_only_changes_new_plans(shared_project):
     assert database.glide_shared_references(args.db_path,1)=={10}
 
 
+def test_serial_timeout_log_counts_original_compounds(shared_project, monkeypatch, capsys):
+    args, root, _, _, _ = shared_project
+    shared.service_pass(args, 1, root, 'merger', lambda *a: None)
+    tasks = database.glide_license_retries(args.db_path, 1, state='running')
+    task = next(task for task in tasks if task['payload']['ids'] == [2])
+    assert len(task['payload']['indices']) == 2
+    folder = shared.attempt_directory(root, task)
+    job_id = glide_recovery.load_record(folder)['job_id']
+    monkeypatch.setattr(shared, 'group_status', glide_recovery.group_status)
+    monkeypatch.setattr(shared, 'job_details', lambda suite, jid, folder: [
+        dict(jobId=jid, status='RUNNING', timeStarted='1970-01-01T00:00:01Z')
+        if jid == job_id else dict(jobId=jid, status='SUBMITTED')])
+    calls = []
+    monkeypatch.setattr(glide_recovery, '_native_recovery_command',
+                        lambda command, *args: calls.append(command))
+
+    shared.reconcile(args, 1, root, 'merger', lambda *a: None)
+
+    assert [command[1:] for command in calls] == [['stop', job_id]]
+    assert f'Glide {job_id}: 1800s timeout (compounds=1); stopping.' in capsys.readouterr().out
+
+
 def test_timed_out_serial_batch_imports_fresh_partial_poses(shared_project,monkeypatch):
     args,root,_,_,_=shared_project
     shared.service_pass(args,1,root,'merger',lambda *a:None)

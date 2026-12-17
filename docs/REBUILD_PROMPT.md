@@ -1,5 +1,12 @@
 # Independent Graft reconstruction prompt
 
+## Glide shared timeout log compound count (2026-12-17)
+
+For a serial Glide shared batch, include the number of distinct original
+compound IDs from its frozen task payload in the timeout stop log. Count each
+compound once across its LigPrep states. Keep stop, recovery and result handling
+unchanged.
+
 ## Parallel parent pose mapping and completed-result reuse (2026-12-16)
 
 **Confirmed user request:** parallelize independent parent pose mappings, reuse
