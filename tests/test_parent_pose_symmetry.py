@@ -63,3 +63,37 @@ def test_full_parent_single_match_limit_still_fails_closed(monkeypatch):
     monkeypatch.setattr(parent_pose.Chem.Mol,'GetSubstructMatches',lambda *a,**k:((),)*4097)
     with pytest.raises(ValueError,match='match limit'):
         parent_pose.constrain_parent(row,original,timeout=5)
+
+
+def test_full_parent_above_match_limit_certifies_unique_coordinate_assignment():
+    mol = Chem.MolFromSmiles('Cc1' + 'c(C(C)(C)C)' * 5 + '1')
+    core = mol.GetSubstructMatch(Chem.MolFromSmarts('c1ccccc1'))
+    conformer = Chem.Conformer(mol.GetNumAtoms())
+    conformer.Set3D(True)
+    for i in range(mol.GetNumAtoms()):
+        conformer.SetAtomPosition(i, (float(i), float(i % 3), float(i % 5)))
+    mol.AddConformer(conformer)
+    row, original = parent_row(mol, core)
+    docked = Chem.RenumberAtoms(original, list(reversed(range(original.GetNumAtoms()))))
+    _, query = parent_pose._growth_query(Chem.MolToSmarts(original))
+    assert len(docked.GetSubstructMatches(query, uniquify=False, useChirality=True, maxMatches=4097)) == 4097
+
+    bound = parent_pose.constrain_parent(row, docked, timeout=5)
+    reference = bound['docking_reference']
+    assert set(reference['parent_atom_indices']) == set(range(original.GetNumAtoms()))
+    assert [original.GetNumAtoms() - i for i in reference['parent_atom_indices']] == reference['reference_atom_indices']
+
+
+def test_symmetry_assignment_must_match_coupled_ring_bonds():
+    _, original = parent_row(Chem.MolFromSmiles('Cc1ccc(F)cc1'), [])
+    docked = Chem.Mol(original)
+    conformer = docked.GetConformer()
+    # Swap one symmetry class's positions without swapping the adjacent class.
+    ranks = Chem.CanonicalRankAtoms(original, breakTies=False)
+    assert ranks[2] == ranks[7]
+    a, b = conformer.GetAtomPosition(2), conformer.GetAtomPosition(7)
+    conformer.SetAtomPosition(2, b)
+    conformer.SetAtomPosition(7, a)
+    _, query = parent_pose._growth_query(Chem.MolToSmarts(original))
+    anchor = original.GetSubstructMatch(query, useChirality=True)
+    assert parent_pose._full_symmetry_minimum(original, docked, query, anchor) is None

@@ -1,5 +1,28 @@
 # Graft Development Handoff
 
+## Certified full-parent pose assignment beyond the match cap (2026-12-19)
+
+**Observed evidence:** iteration 12 stopped before Slurm on CMPID_471986.
+The full 93-heavy-atom graph matches the saved Glide pose, but both match
+lists reach the existing 4,097 sentinel. The 17-atom reference core is present.
+
+**Implementation repair:** only for an over-cap full-parent match with identical
+canonical isomeric chemistry, minimize receptor-frame squared displacement
+independently within canonical atom symmetry classes. This gives a lower bound
+for a complete exact graph correspondence. Accept it only if the assignment
+is unique within the numerical tie tolerance and the original full query
+validates the proposed complete bijection with chirality enforced. Otherwise
+fail with the existing guard. Retain individual enumeration limits, the
+partial/tautomer paths and the existing ordering for matches below the cap.
+Do not rewrite frozen plans or cached results. The source change gives
+recalculated parent mappings new cache keys.
+
+**Verification:** read-only replay mapped all 93 heavy atoms and kept all 17
+declared core atoms. The existing supervisor also mapped CMPID_471986 on its
+next retry. The test suite passed 3,621 tests with eight skipped. Regressions
+exercise a reordered full match over the cap and rejection when the
+displacement optimum cannot preserve ring connectivity.
+
 ## Parallel parent pose mapping and completed-result reuse (2026-12-16)
 
 **Confirmed user request:** parallelize independent parent pose mappings, reuse

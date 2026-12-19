@@ -22,6 +22,56 @@ def _growth_query(smarts):
     return smarts, Chem.MolFromSmarts(smarts)
 
 
+def _full_symmetry_minimum(original, docked, query, anchor):
+    """Certify a displacement minimum without enumerating graph automorphisms."""
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+
+    if (len(anchor) != original.GetNumAtoms()
+            or Chem.MolToSmiles(original) != Chem.MolToSmiles(docked)):
+        return None
+    left_ranks = np.asarray(Chem.CanonicalRankAtoms(original, breakTies=False))
+    right_ranks = np.asarray(Chem.CanonicalRankAtoms(docked, breakTies=False))
+    left_xyz = original.GetConformer().GetPositions()
+    right_xyz = docked.GetConformer().GetPositions()
+    if not np.isfinite(left_xyz).all() or not np.isfinite(right_xyz).all():
+        return None
+    mapping = {}
+    # An exact graph match must respect canonical symmetry classes. Dropping
+    # connectivity within and between those classes gives a lower bound.
+    for rank in np.unique(left_ranks):
+        left = np.flatnonzero(left_ranks == rank)
+        right = np.flatnonzero(right_ranks == rank)
+        if len(left) != len(right):
+            return None
+        costs = np.square(left_xyz[left, None] - right_xyz[right]).sum(axis=2)
+        rows, cols = linear_sum_assignment(costs)
+        if len(left) > 1:
+            best = math.fsum(costs[rows, cols])
+            for row, col in zip(rows, cols):
+                # A different assignment must omit at least one chosen edge.
+                alternate = costs.copy()
+                alternate[row, col] = np.inf
+                rr, cc = linear_sum_assignment(alternate)
+                if math.isclose(math.fsum(alternate[rr, cc]), best,
+                                rel_tol=1e-12, abs_tol=1e-12):
+                    return None
+        mapping.update(zip(left[rows], right[cols]))
+
+    # Test only the proposed bijection using the same complete, chiral query.
+    # A valid match attains the lower bound. Otherwise keep the match guard.
+    query, target = Chem.Mol(query), Chem.Mol(docked)
+    match = tuple(int(mapping[i]) for i in anchor)
+    label = '_graft_symmetry_match_index'
+    for i, j in enumerate(match):
+        query.GetAtomWithIdx(i).SetProp(label, str(i))
+        target.GetAtomWithIdx(j).SetProp(label, str(i))
+    params = Chem.SubstructMatchParameters()
+    params.useChirality = True
+    params.atomProperties = [label]
+    return match if target.GetSubstructMatch(query, params) == match else None
+
+
 def _partial_query(original, docked, core_indices, *, timeout):
     """Prefer an exact core-seeded MCS; retain the exact core if search fails."""
     seed, seed_query = _growth_query(Chem.MolFragmentToSmarts(original, atomsToUse=sorted(core_indices)))
@@ -107,6 +157,11 @@ def constrain_parent(parent, docked, *, timeout):
             smarts, query, partial_policy = _partial_query(original, docked, core_indices, timeout=timeout)
     left = original.GetSubstructMatches(query, uniquify=False, useChirality=True, maxMatches=4097)
     right = docked.GetSubstructMatches(query, uniquify=False, useChirality=True, maxMatches=4097)
+    if full_parent_match and left and right and max(len(left), len(right)) >= 4097:
+        anchor = min(left)
+        certified = _full_symmetry_minimum(original, docked, query, anchor)
+        if certified is not None:
+            left, right = [anchor], [certified]
     if not left or not right or max(len(left), len(right)) >= 4097:
         raise ValueError('Elite docking MCS mapping is missing or exceeds the match limit')
     initial = {r['uid'] for r in parent['history']['core']}
