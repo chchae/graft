@@ -27,6 +27,12 @@ def _save(directory, record):
     save_job_record(job_file(directory), record)
 
 
+def _job_label(job_id):
+    if re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', job_id, re.IGNORECASE):
+        return job_id[:8]
+    return job_id
+
+
 def prepare_new_calculation(suite, directory, compound_ids):
     """Clear old LigPrep artifacts only after verifying all saved/logged jobs ended."""
     from graft.schrodinger_guard import job_details, active_jobs, belongs_to_directory, TERMINAL
@@ -92,7 +98,7 @@ def run_or_recover(command, directory, compound_ids, output):
         status = parent['status']
         elapsed = job_elapsed(parent)
         if any(job.get('status') not in {'DONE', 'FAILED', 'CANCELED', 'STOPPED'} for job in jobs):
-            print(f"LigPrep job {record['job_id']}: {status}; checking on next worker run.")
+            print(f"LigPrep job {_job_label(record['job_id'])}: {status}; checking on next worker run.")
             return False
         subprocess.run([str(jsc), 'download', '--cwd', record['job_id']],
                        cwd=directory, check=True, capture_output=True, text=True)
@@ -135,7 +141,8 @@ def run_or_recover(command, directory, compound_ids, output):
             raise LigPrepReconciliationPending('LigPrep launch returned without a saved JobId; reconcile submission before retrying.')
         # Submission exit (even zero) and local output never establish completion.
         # The next independently supervised worker verifies the saved native tree.
-        print(f"LigPrep job {record['job_id']}: submitted (client exit={code}); checking on next worker run.", flush=True)
+        print(f"LigPrep job {_job_label(record['job_id'])}: submitted (client exit={code}); "
+              'checking on next worker run.', flush=True)
         return False
     if not output.is_file() or not output.stat().st_size:
         job_file(directory).unlink()

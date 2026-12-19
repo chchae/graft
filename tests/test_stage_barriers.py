@@ -70,9 +70,14 @@ def test_restart_resets_only_claims_without_saved_submission(tmp_path, monkeypat
     assert database.claim_prime_gbsa_candidates(args.db_path, 1, 200, 2) == [2]
 
 
-def test_ligprep_restart_polls_live_job_then_downloads_completed_output(tmp_path, monkeypatch):
+@pytest.mark.parametrize(('job_id', 'label'), [
+    ('57e48728-fb93-11f1-9476-ece7a713a41c', '57e48728'),
+    ('legacy-host-104-643011aa', 'legacy-host-104-643011aa'),
+])
+def test_ligprep_restart_polls_live_job_then_downloads_completed_output(
+        tmp_path, monkeypatch, capsys, job_id, label):
     output = tmp_path / 'ligprep.maegz'
-    recovery._save(tmp_path, {'command': ['/suite/ligprep'], 'compound_ids': [1], 'job_id': 'live'})
+    recovery._save(tmp_path, {'command': ['/suite/ligprep'], 'compound_ids': [1], 'job_id': job_id})
     calls = []
     status = 'RUNNING'
     def query(cmd, **kw):
@@ -81,16 +86,17 @@ def test_ligprep_restart_polls_live_job_then_downloads_completed_output(tmp_path
             output.write_text('prepared')
             return SimpleNamespace(stdout='')
         return SimpleNamespace(stdout=json.dumps({'jobId':'child','status':'DONE'})+'\n'+
-                               json.dumps({'jobId':'live','status':status}))
+                               json.dumps({'jobId':job_id,'status':status}))
     monkeypatch.setattr(recovery.subprocess, 'run', query)
     monkeypatch.setattr(recovery.subprocess, 'Popen', lambda *a, **kw: pytest.fail('duplicate LigPrep'))
     assert recovery.run_or_recover([], tmp_path, [1], output) is False
     assert len(calls) == 1
-    assert calls[0] == ['/suite/jsc', 'info', '--tree', '--json', 'live']
+    assert calls[0] == ['/suite/jsc', 'info', '--tree', '--json', job_id]
+    assert capsys.readouterr().out.strip() == f'LigPrep job {label}: RUNNING; checking on next worker run.'
     status = 'DONE'
     assert recovery.run_or_recover([], tmp_path, [1], output) is True
-    assert calls[-1] == ['/suite/jsc', 'download', '--cwd', 'live']
-    assert recovery.load_job(tmp_path) is not None  # DB commit must precede deletion.
+    assert calls[-1] == ['/suite/jsc', 'download', '--cwd', job_id]
+    assert recovery.load_job(tmp_path)['job_id'] == job_id  # DB commit must precede deletion.
 
 
 @pytest.mark.parametrize('status', ['FAILED', 'CANCELED', 'STOPPED'])

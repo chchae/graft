@@ -185,6 +185,8 @@ plus nonempty downloaded output permits the existing SQLite state commit. Keep
 uncertain launches and failed queries for reconciliation; never resubmit them.
 Saved commands/JobIds, including old WAIT launches, remain authoritative. The
 standalone compatibility API without compound IDs retains synchronous WAIT.
+Routine LigPrep submission and polling messages display the first eight
+characters of UUID JobIds. The saved record and native queries use the full ID.
 Scientific parameters, compound identity, CPU/NJOBS policy, driver scheduling and
 other stage behavior stay unchanged. Existing running clients are not interrupted.
 This changes the waiting path, not certificates or TLS verification, and does not
