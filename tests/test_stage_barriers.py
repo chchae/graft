@@ -77,7 +77,8 @@ def test_restart_resets_only_claims_without_saved_submission(tmp_path, monkeypat
 def test_ligprep_restart_polls_live_job_then_downloads_completed_output(
         tmp_path, monkeypatch, capsys, job_id, label):
     output = tmp_path / 'ligprep.maegz'
-    recovery._save(tmp_path, {'command': ['/suite/ligprep'], 'compound_ids': [1], 'job_id': job_id})
+    recovery._save(tmp_path, {'command': ['/suite/ligprep', '-NJOBS', '2'],
+                              'compound_ids': [1, 2, 3, 4, 5], 'job_id': job_id})
     calls = []
     status = 'RUNNING'
     def query(cmd, **kw):
@@ -92,7 +93,8 @@ def test_ligprep_restart_polls_live_job_then_downloads_completed_output(
     assert recovery.run_or_recover([], tmp_path, [1], output) is False
     assert len(calls) == 1
     assert calls[0] == ['/suite/jsc', 'info', '--tree', '--json', job_id]
-    assert capsys.readouterr().out.strip() == f'LigPrep job {label}: RUNNING; checking on next worker run.'
+    assert capsys.readouterr().out.strip() == (
+        f'LigPrep job {label}: RUNNING (5 original compounds, 2 requested subjobs, ~2.5 compounds/subjob).')
     status = 'DONE'
     assert recovery.run_or_recover([], tmp_path, [1], output) is True
     assert calls[-1] == ['/suite/jsc', 'download', '--cwd', job_id]
@@ -118,20 +120,44 @@ def test_ligprep_uncertain_launch_and_status_failure_never_reset_or_resubmit(tmp
 
 
 @pytest.mark.parametrize('exit_code', [0, 1])
-def test_new_ligprep_submission_saves_job_id_and_needs_native_completion(tmp_path, monkeypatch, exit_code):
+def test_new_ligprep_submission_saves_job_id_and_needs_native_completion(tmp_path, monkeypatch, capsys, exit_code):
     output = tmp_path/'ligprep.maegz'
     class Process:
         def __enter__(self): return self
         def __exit__(self, *args): pass
         @property
         def stdout(self):
+            yield 'Repeated native conditions\n'
             yield 'JobId: job-1\n'
             assert recovery.load_job(tmp_path)['job_id'] == 'job-1'
             output.write_text('complete')
         def wait(self): return exit_code
     monkeypatch.setattr(recovery.subprocess, 'Popen', lambda *a, **kw: Process())
-    assert not recovery.run_or_recover(['/suite/ligprep'], tmp_path, [1], output)
+    command = ['/suite/ligprep', '-HOST', 'slurm-cpu:1', '-NJOBS', '4']
+    assert not recovery.run_or_recover(command, tmp_path, list(range(1, 11)), output,
+                                       conditions='LigPrep settings: pH 7.4')
     assert recovery.load_job(tmp_path)['job_id'] == 'job-1'
+    console = capsys.readouterr().out
+    assert console.count('LigPrep settings') == 1
+    assert '10 original compounds, 4 requested subjobs, ~2.5 compounds/subjob' in console
+    assert 'Repeated native conditions' not in console
+    assert 'Repeated native conditions' in (tmp_path/'ligprep-client.out').read_text()
+    monkeypatch.setattr(recovery.subprocess, 'run', lambda *a, **k:
+                        SimpleNamespace(stdout=json.dumps({'jobId': 'job-1', 'status': 'RUNNING'})))
+    assert not recovery.run_or_recover(command, tmp_path, list(range(1, 11)), output,
+                                       conditions='LigPrep settings: pH 7.4')
+    assert 'LigPrep settings' not in capsys.readouterr().out
+
+
+def test_driver_suppresses_duplicate_ligprep_pending_summary(capsys):
+    from graft.driver import _report_pending_stage
+    reason = '50000 compounds await LigPrep completion'
+    previous = _report_pending_stage(None, 3, 'ligprep', 0, reason, None)
+    _report_pending_stage(None, 3, 'ligprep', 0, reason, previous)
+    _report_pending_stage(None, 3, 'ligprep', 1, 'worker exited with status 1', previous)
+    output = capsys.readouterr().out
+    assert output.count(reason) == 1
+    assert 'worker exited with status 1' in output
 
 
 @pytest.mark.parametrize('exit_code', [0, 1])

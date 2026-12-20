@@ -1100,10 +1100,12 @@ def write_all_ligprep_input(compounds, glide_root):
     return input_file
 
 
-def run_ligprep_once(schrodinger, input_file, glide_root, host, ph=7.4, pht=1.0, max_states=2, max_stereo=1, ring_confs=1, cpus=None, compound_ids=None):
+def run_ligprep_once(schrodinger, input_file, glide_root, host, ph=7.4, pht=1.0, max_states=2, max_stereo=1, ring_confs=1, cpus=None, compound_ids=None, *, report_conditions=True):
     """Run LigPrep once while limiting state expansion for docking."""
     from graft.stages.ligprep_flow import run_ligprep_once as implementation
-    return implementation(schrodinger, input_file, glide_root, host, ph, pht, max_states, max_stereo, ring_confs, cpus, compound_ids, _legacy=_compatibility_core)
+    return implementation(schrodinger, input_file, glide_root, host, ph, pht, max_states, max_stereo,
+                          ring_confs, cpus, compound_ids, report_conditions=report_conditions,
+                          _legacy=_compatibility_core)
 
 
 def write_reference_map(groups, glide_root):

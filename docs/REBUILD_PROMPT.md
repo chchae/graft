@@ -42,6 +42,18 @@ returned a finite GBSA score and committed it to its isolated database.
 Simultaneous production-sized Slurm and primer throughput was not tested.
 Production settings and jobs were left intact.
 
+## Compact LigPrep progress and subjob sizing
+
+Report the common pH, Epik and stereoisomer settings once when starting
+LigPrep, including a split across two servers. Report original input compounds,
+requested native subjobs and the estimated average compounds per subjob for
+each submission. Recover that summary from the original saved command when
+polling, including older jobs. The estimate divides original input count by
+requested NJOBS; the actual native split can vary. Leave the estimate out
+when the saved command has no explicit NJOBS. Print a short JobId and status
+on each poll, suppress repeated unchanged LigPrep driver summaries and
+retain the native submission client output in `ligprep-client.out`.
+
 ## Optional second server for the shared Glide queue (2026-12-20)
 
 **Initial scope:** implement Glide first for an optional

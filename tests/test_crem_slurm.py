@@ -69,6 +69,37 @@ def test_crem_second_server_is_pinned_only_for_fresh_work(tmp_path):
     assert crem_second_server.configure(args, tmp_path, saved={'plan': {}}) == pinned
 
 
+def test_generate_passes_second_server_slots_to_crem_supervisor(pipeline_project, tmp_path, monkeypatch):
+    from graft.stages import crem_second_server
+    args = pipeline_project
+    slurm_config(args, tmp_path)
+    args.second_server = dict(host='primer', cpus=192, directory=str(tmp_path))
+    calls = []
+
+    @contextmanager
+    def allocate(cfg, flags):
+        cfg['slurm-allocated-hosts'] = {'slurm-node': 2}
+        yield SimpleNamespace(result=None)
+
+    @contextmanager
+    def calculators(cfg, second):
+        assert second['host'] == 'primer'
+        assert Path(cfg['excluded-smiles-path']).is_file()
+        cfg['slurm-allocated-hosts']['127.0.0.1'] = second['cpus']
+        yield
+
+    def supervise(cfg, db, iteration):
+        calls.append((iteration, dict(cfg['slurm-allocated-hosts'])))
+        raise RuntimeError('test stop before any calculation')
+
+    monkeypatch.setattr(slurm, 'allocation', allocate)
+    monkeypatch.setattr(crem_second_server, 'calculators', calculators)
+    monkeypatch.setattr(stage, 'supervise', supervise)
+    with pytest.raises(RuntimeError, match='test stop before any calculation'):
+        generate._run_stage(args, 1)
+    assert calls == [(1, {'slurm-node': 2, '127.0.0.1': 192})]
+
+
 def test_crem_slurm_products_match_local_including_exclusions(growth_project,tmp_path,monkeypatch):
     cfg=growth_project
     cfg['max-iteration']=1

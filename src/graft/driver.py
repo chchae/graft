@@ -271,7 +271,7 @@ def _report_pending_stage(
                          ' (including waiting, polling and restart recovery)')
                       + f'; current_time={current_time()}')
     pending_key = (rc, reason)  # Elapsed time alone is not a progress change.
-    if stage != 'amber-gbsa' or rc != 0 or pending_key != previous_pending:
+    if stage not in {'amber-gbsa', 'ligprep'} or rc != 0 or pending_key != previous_pending:
         if routine_amber_poll:
             from graft.stages._formatters import amber_running_message
             report(amber_running_message(iteration,reason,current_time()),flush=True)

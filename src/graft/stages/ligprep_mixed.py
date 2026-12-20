@@ -6,6 +6,7 @@ from graft.config import schrodinger_job_options
 from graft.glide_local import _client, backend_settings
 from graft.ligprep_recovery import _save, job_file
 from graft.second_server import shared_directory
+from graft.stages.ligprep_flow import conditions_summary
 
 MODE = 'mixed_ligprep_v1'
 
@@ -39,6 +40,7 @@ def create(args, directory, rows):
     record = dict(mode=MODE, compound_ids=[row[0] for row in rows], shards=shards,
                   transport=transport, settings=settings)
     _save(directory, record)
+    print(conditions_summary(**settings), flush=True)
     return record
 
 
@@ -58,7 +60,8 @@ def poll(args, directory, record):
                 raise RuntimeError(f'Verified LigPrep output missing: {output}')
             if not marker.exists():
                 result = c.run_ligprep_once(suite, folder/'input_all.smi', folder, shard['host'],
-                                            compound_ids=shard['ids'], **record['settings'])
+                                            compound_ids=shard['ids'], report_conditions=False,
+                                            **record['settings'])
                 if result is None:
                     continue
                 marker.touch()

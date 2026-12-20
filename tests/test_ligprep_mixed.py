@@ -5,7 +5,7 @@ from graft.ligprep_recovery import load_job
 from graft.stages import ligprep_mixed
 
 
-def test_ligprep_shards_keep_ids_and_collect_on_saved_endpoints(tmp_path, monkeypatch):
+def test_ligprep_shards_keep_ids_and_collect_on_saved_endpoints(tmp_path, monkeypatch, capsys):
     suite = tmp_path/'primary'
     suite.mkdir()
     secondary = tmp_path/'shared'
@@ -22,10 +22,11 @@ def test_ligprep_shards_keep_ids_and_collect_on_saved_endpoints(tmp_path, monkey
     assert [part['ids'] for part in record['shards']] == [[1, 2], [3, 4]]
     calls = []
 
-    def run(endpoint, input_file, folder, host, *, compound_ids, **settings):
+    def run(endpoint, input_file, folder, host, *, compound_ids, report_conditions, **settings):
         calls.append((endpoint, host, compound_ids))
         assert input_file.read_text() == ''.join(f'CC\tCMPID_{cid}\n' for cid in compound_ids)
         assert settings['max_states'] == 2
+        assert report_conditions is False
         if host.startswith('localhost:') and len(calls) == 2:
             return None
         output = folder/'ligprep.maegz'
@@ -44,3 +45,4 @@ def test_ligprep_shards_keep_ids_and_collect_on_saved_endpoints(tmp_path, monkey
     assert calls == [(suite, 'slurm-cpu:2', [1, 2]),
                      (secondary/'client', 'localhost:2', [3, 4]),
                      (secondary/'client', 'localhost:2', [3, 4])]
+    assert capsys.readouterr().out.count('LigPrep settings:') == 1

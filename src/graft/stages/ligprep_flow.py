@@ -6,7 +6,11 @@ Importing this module never initializes a project or starts scientific work.
 from __future__ import annotations
 
 
-def run_ligprep_once(schrodinger, input_file, glide_root, host, ph=7.4, pht=1.0, max_states=2, max_stereo=1, ring_confs=1, cpus=None, compound_ids=None, *, _legacy):
+def conditions_summary(ph, pht, max_states, max_stereo, **_):
+    return f'LigPrep settings: pH {ph} ± {pht}, Epik max states={max_states}, max stereoisomers={max_stereo}.'
+
+
+def run_ligprep_once(schrodinger, input_file, glide_root, host, ph=7.4, pht=1.0, max_states=2, max_stereo=1, ring_confs=1, cpus=None, compound_ids=None, *, report_conditions=True, _legacy):
     """Run LigPrep once while limiting state expansion for docking."""
     from graft.config import ligprep_job_options
     if compound_ids is None:
@@ -19,17 +23,18 @@ def run_ligprep_once(schrodinger, input_file, glide_root, host, ph=7.4, pht=1.0,
     if compound_ids is None and output_file.exists():
         output_file.unlink()
     epik_options = f'-We,-ph,{ph},-pht,{pht},-ms,{max_states}'
-    print(f'LigPrep pH         : {ph}')
-    print(f'LigPrep pH tol     : {pht}')
-    print(f'LigPrep max states : {max_states}')
-    print(f'LigPrep max stereo : {max_stereo}')
+    conditions = conditions_summary(ph, pht, max_states, max_stereo) if report_conditions else None
     command = [schrodinger / 'ligprep', '-ismi', input_file, '-omae', output_file, '-epik', epik_options, '-s', str(max_stereo), *job_options]
     if compound_ids is None:
+        from graft.ligprep_recovery import input_summary
+        if conditions:
+            print(conditions, flush=True)
+        print(f'LigPrep submitting ({input_summary(command, compound_count)}).', flush=True)
         command.append('-WAIT')  # Retain the standalone synchronous API.
         _legacy.run_command(command, cwd=glide_root)
     else:
         from graft.ligprep_recovery import run_or_recover
-        if not run_or_recover(command, glide_root, compound_ids, output_file):
+        if not run_or_recover(command, glide_root, compound_ids, output_file, conditions=conditions):
             return None
     if not output_file.exists():
         raise RuntimeError('LigPrep output not created.')

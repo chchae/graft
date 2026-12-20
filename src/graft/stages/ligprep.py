@@ -89,8 +89,10 @@ def _run_stage(args, requested_iteration):
         print(f"Iteration {iteration}: compounds were claimed by another worker.")
         return
 
-    action = "recovering saved LigPrep job" if active else "starting LigPrep"
-    work_started(f"Iteration {iteration}: {action} for {len(rows)} compounds.")
+    if active is None:
+        work_started(f"Iteration {iteration}: starting LigPrep for {len(rows):,} compounds.")
+    else:
+        work_started(f"Iteration {iteration}: polling saved LigPrep work.", level=2)
     ids = [r[0] for r in rows]
     if (active and active.get('mode') == ligprep_mixed.MODE
             or active is None and len(rows) > 1 and getattr(args, 'use_slurm', False)

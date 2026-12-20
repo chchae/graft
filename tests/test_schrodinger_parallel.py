@@ -46,8 +46,9 @@ def test_actual_ligprep_command_uses_four_jobs_per_core_for_all_submission_paths
     def execute(command, cwd):
         calls.append(command)
         (cwd/'ligprep.maegz').write_text('prepared')
-    def recover(command, folder, compound_ids, output):
+    def recover(command, folder, compound_ids, output, *, conditions):
         assert compound_ids == ids
+        assert 'pH 7.4' in conditions
         execute(command, folder)
         return True
     monkeypatch.setattr(_core, 'run_command', execute)

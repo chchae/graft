@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from graft.stages._logging import job_elapsed, format_elapsed, current_time
+from graft.stages._logging import command_display, detail, job_elapsed, format_elapsed, current_time
 
 
 class LigPrepReconciliationPending(RuntimeError):
@@ -31,6 +31,16 @@ def _job_label(job_id):
     if re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', job_id, re.IGNORECASE):
         return job_id[:8]
     return job_id
+
+
+def input_summary(command, compound_count):
+    """Describe the requested split without guessing individual native sizes."""
+    summary = f'{compound_count:,} original compounds'
+    if '-NJOBS' in command:
+        index = command.index('-NJOBS') + 1
+        if index < len(command) and str(command[index]).isdigit() and (jobs := int(command[index])) > 0:
+            summary += f', {jobs:,} requested subjobs, ~{compound_count/jobs:.1f} compounds/subjob'
+    return summary
 
 
 def prepare_new_calculation(suite, directory, compound_ids):
@@ -79,7 +89,7 @@ def prepare_new_calculation(suite, directory, compound_ids):
     return None
 
 
-def run_or_recover(command, directory, compound_ids, output):
+def run_or_recover(command, directory, compound_ids, output, *, conditions=None):
     """Return False while a saved job is live; never repeat an uncertain launch."""
     directory, output = Path(directory), Path(output)
     record = load_job(directory)
@@ -98,7 +108,8 @@ def run_or_recover(command, directory, compound_ids, output):
         status = parent['status']
         elapsed = job_elapsed(parent)
         if any(job.get('status') not in {'DONE', 'FAILED', 'CANCELED', 'STOPPED'} for job in jobs):
-            print(f"LigPrep job {_job_label(record['job_id'])}: {status}; checking on next worker run.")
+            summary = input_summary(record['command'], len(record['compound_ids']))
+            print(f"LigPrep job {_job_label(record['job_id'])}: {status} ({summary}).", flush=True)
             return False
         subprocess.run([str(jsc), 'download', '--cwd', record['job_id']],
                        cwd=directory, check=True, capture_output=True, text=True)
@@ -124,25 +135,34 @@ def run_or_recover(command, directory, compound_ids, output):
                   'submitted_at': time.time()}
         _save(directory, record)  # Write before launching, including uncertain launches.
         output.unlink(missing_ok=True)
-        from graft.stages._logging import command_display
-        print('$', command_display(command), flush=True)
+        if conditions:
+            print(conditions, flush=True)
+        summary = input_summary(command, len(compound_ids))
+        print(f'LigPrep submitting to {command[command.index("-HOST")+1]} ({summary}).'
+              if '-HOST' in command else f'LigPrep submitting ({summary}).', flush=True)
+        detail('$', command_display(command), flush=True)
         from graft.config import schrodinger_environment
-        with subprocess.Popen(command, cwd=directory, stdout=subprocess.PIPE,
+        client_log = directory/'ligprep-client.out'
+        with client_log.open('w') as log, subprocess.Popen(command, cwd=directory, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, bufsize=1,
                               env=schrodinger_environment()) as proc:
             for line in proc.stdout:
-                print(line, end='', flush=True)
+                log.write(line)
+                detail(line, end='', flush=True)
                 match = re.search(r'^JobId:\s*(\S+)', line, re.IGNORECASE)
                 if match:
                     record['job_id'] = match.group(1)
                     _save(directory, record)
             code = proc.wait()
         if not record['job_id']:
-            raise LigPrepReconciliationPending('LigPrep launch returned without a saved JobId; reconcile submission before retrying.')
+            raise LigPrepReconciliationPending(f'LigPrep launch returned without a saved JobId; '
+                                               f'see {client_log} before retrying.')
         # Submission exit (even zero) and local output never establish completion.
         # The next independently supervised worker verifies the saved native tree.
-        print(f"LigPrep job {_job_label(record['job_id'])}: submitted (client exit={code}); "
-              'checking on next worker run.', flush=True)
+        message = f"LigPrep job {_job_label(record['job_id'])}: submitted"
+        if code:
+            message += f' (client exit={code}; see {client_log})'
+        print(message+'.', flush=True)
         return False
     if not output.is_file() or not output.stat().st_size:
         job_file(directory).unlink()
