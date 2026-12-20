@@ -1,5 +1,15 @@
 # Independent Graft reconstruction prompt
 
+## Retain LigPrep JobId while completed output is unavailable (2026-12-21)
+
+When the verified native LigPrep parent is DONE and the download returns but
+the output is missing or empty, keep the saved JobId and report pending.
+Poll and download from its saved endpoint on the next worker invocation.
+Publish a mixed LigPrep result only after both shards are verified and their
+outputs are available. The first output-collection failure on EGFR iteration 1
+recovered with the same primer JobId. The cause of the initial output delay
+remains unconfirmed.
+
 ## Parallel Glide reference planning on the coordinator
 
 **Observed evidence:** during EGFR iteration 3, the Glide worker waited on one

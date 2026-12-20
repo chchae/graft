@@ -101,6 +101,35 @@ def test_ligprep_restart_polls_live_job_then_downloads_completed_output(
     assert recovery.load_job(tmp_path)['job_id'] == job_id  # DB commit must precede deletion.
 
 
+@pytest.mark.parametrize('empty_file', [False, True])
+def test_ligprep_done_waits_for_output_and_retries_same_job(tmp_path, monkeypatch, capsys, empty_file):
+    output = tmp_path/'ligprep.maegz'
+    saved = {'command': ['/saved-suite/ligprep'], 'compound_ids': [1], 'job_id': 'saved-job',
+             'submitted_at': 1234}
+    recovery._save(tmp_path, saved)
+    downloads = []
+
+    def query(cmd, **kwargs):
+        if cmd == ['/saved-suite/jsc', 'info', '--tree', '--json', 'saved-job']:
+            return SimpleNamespace(stdout=json.dumps({'jobId': 'saved-job', 'status': 'DONE'}))
+        assert cmd == ['/saved-suite/jsc', 'download', '--cwd', 'saved-job']
+        downloads.append(cmd)
+        if len(downloads) == 2:
+            output.write_bytes(b'prepared')
+        elif empty_file:
+            output.touch()
+        return SimpleNamespace(stdout='')
+
+    monkeypatch.setattr(recovery.subprocess, 'run', query)
+    monkeypatch.setattr(recovery.subprocess, 'Popen', lambda *a, **kw: pytest.fail('duplicate LigPrep'))
+    assert recovery.run_or_recover(['/other-suite/ligprep'], tmp_path, [1], output) is False
+    assert recovery.load_job(tmp_path) == saved
+    assert 'DONE; waiting for nonempty output ligprep.maegz' in capsys.readouterr().out
+    assert recovery.run_or_recover(['/other-suite/ligprep'], tmp_path, [1], output) is True
+    assert len(downloads) == 2
+    assert recovery.load_job(tmp_path) == saved
+
+
 @pytest.mark.parametrize('status', ['FAILED', 'CANCELED', 'STOPPED'])
 def test_ligprep_terminal_failure_allows_safe_retry(tmp_path, monkeypatch, status):
     recovery._save(tmp_path, {'command': ['/suite/ligprep'], 'compound_ids':[1], 'job_id':'old'})

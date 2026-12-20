@@ -1,5 +1,19 @@
 # Graft specification
 
+## Retain LigPrep JobId while completed output is unavailable (2026-12-21)
+
+**Observed evidence:** EGFR iteration 1's primer LigPrep shard reported native
+completion, but the first collection found no usable local output. The next
+poll recovered the same JobId from the native log. The merged output contained
+all 367 original compound IDs, and Glide completed for all 367. The reason
+the output was unavailable on the first poll remains unconfirmed.
+
+**Implementation repair:** when the verified native parent is DONE and the
+download returns but the output is missing or empty, retain the saved JobId
+and report pending. Poll and download from the saved endpoint again on the next
+worker invocation. Publish a mixed LigPrep result only after both shards
+are verified and their outputs are available.
+
 ## Parallel Glide reference planning on the coordinator
 
 **Observed evidence:** during EGFR iteration 3, the Glide worker waited on one

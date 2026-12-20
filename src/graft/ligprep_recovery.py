@@ -2,6 +2,7 @@
 from graft.schrodinger_queries import decode_job_rows, job_tree_problem
 import json
 import re
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -90,7 +91,7 @@ def prepare_new_calculation(suite, directory, compound_ids):
 
 
 def run_or_recover(command, directory, compound_ids, output, *, conditions=None):
-    """Return False while a saved job is live; never repeat an uncertain launch."""
+    """Return False until verified native completion and output are available."""
     directory, output = Path(directory), Path(output)
     record = load_job(directory)
     elapsed = None
@@ -164,9 +165,14 @@ def run_or_recover(command, directory, compound_ids, output, *, conditions=None)
             message += f' (client exit={code}; see {client_log})'
         print(message+'.', flush=True)
         return False
-    if not output.is_file() or not output.stat().st_size:
-        job_file(directory).unlink()
-        raise RuntimeError('Completed LigPrep job produced no output.')
+    try:
+        output_info = output.stat()
+    except FileNotFoundError:
+        output_info = None
+    if output_info is None or not stat.S_ISREG(output_info.st_mode) or not output_info.st_size:
+        print(f"LigPrep job {_job_label(record['job_id'])}: {status}; waiting for nonempty output {output.name}.",
+              flush=True)
+        return False
     if elapsed is None and record.get('submitted_at') is not None:
         elapsed = time.time() - record['submitted_at']
     if elapsed is not None:
