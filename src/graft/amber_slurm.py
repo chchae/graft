@@ -8,9 +8,10 @@ import uuid
 MODE = 'slurm_batches_v1'
 SINGLE = 'slurm_single_v1'
 ARRAY = 'slurm_array_v1'
+MIXED = 'slurm_ssh_batches_v1'
 
 
-def new_record(args, iteration, directory, ids):
+def new_record(args, iteration, directory, ids, *, persist=True):
     from graft import amber_gbsa as amber
     from pathlib import PurePosixPath
     if not ids or not 1 <= args.amber_cpus <= 384:
@@ -27,7 +28,33 @@ def new_record(args, iteration, directory, ids):
               'charge_timeout_s': 1800,
               'slurm_time_limit': getattr(args, 'amber_slurm_time_limit', '01:00:00'),
               'remote_dir': str(PurePosixPath(args.amber_remote['remote_work_dir']) / run_id)}
-    amber.save(directory / 'amber_job.json', record)
+    if persist:
+        amber.save(directory / 'amber_job.json', record)
+    return record
+
+
+def mixed_record(args, iteration, directory, ids, second):
+    from graft import amber_gbsa as amber
+    from pathlib import PurePosixPath
+    # Match the proportion of work to the available cores, but give each route
+    # at least one original compound when there is enough work to split.
+    count = max(1, min(len(ids)-1, round(len(ids)*args.amber_cpus/(args.amber_cpus+second['cpus']))))
+    primary = new_record(args, iteration, directory, ids[:count], persist=False)
+    run_id = 'run-' + uuid.uuid4().hex
+    settings = dict(host=second['host'], remote_work_dir=second['directory'],
+                    remote_env=args.amber_second_env)
+    if args.amber_remote.get('ssh_config'):
+        settings['ssh_config'] = args.amber_remote['ssh_config']
+    identity = {key: primary[key] for key in ('iteration', 'db_path', 'charge_method', 'source_fingerprints')}
+    secondary = dict(identity, mode='ssh', run_id=run_id, compound_ids=ids[count:], prepared=False,
+                     cpus=second['cpus'], settings=settings,
+                     minimization_timeout_s=primary['minimization_timeout_s'],
+                     charge_timeout_s=primary['charge_timeout_s'],
+                     remote_dir=str(PurePosixPath(second['directory'])/run_id))
+    record = dict(identity, mode=MIXED, run_id='run-' + uuid.uuid4().hex,
+                  settings=primary['settings'], cpus=primary['cpus'], compound_ids=ids,
+                  parts=[primary, secondary])
+    amber.save(directory/'amber_job.json', record)
     return record
 
 
@@ -131,6 +158,8 @@ def poll(args, iteration, directory, record):
             amber.save(folder / 'amber_job.json', child)
         child_args = SimpleNamespace(**vars(args))
         child_args.amber_cpus = part['cpus']
+        if record['mode'] == MIXED:
+            child_args.amber_remote = part['settings']
         try:
             amber.verify_sources(args, iteration, record)
             if not amber.poll(child_args, iteration, folder, child):

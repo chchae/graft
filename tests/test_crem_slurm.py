@@ -58,6 +58,17 @@ def test_crem_slurm_configuration_and_scientific_fingerprint(pipeline_project,tm
     assert crem_generate._fingerprint(cfg,[])!=before
 
 
+def test_crem_second_server_is_pinned_only_for_fresh_work(tmp_path):
+    from graft.stages import crem_second_server
+    settings = dict(host='primer', cpus=2, directory='/home1/prime_share')
+    args = SimpleNamespace(second_server=settings, generate_second_python='/conda/graft/bin/python')
+    assert crem_second_server.configure(args, tmp_path, saved={'plan': {}}) is None
+    pinned = crem_second_server.configure(args, tmp_path, saved=None)
+    assert pinned == dict(settings, python=args.generate_second_python)
+    args.second_server = None
+    assert crem_second_server.configure(args, tmp_path, saved={'plan': {}}) == pinned
+
+
 def test_crem_slurm_products_match_local_including_exclusions(growth_project,tmp_path,monkeypatch):
     cfg=growth_project
     cfg['max-iteration']=1

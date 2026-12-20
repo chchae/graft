@@ -243,7 +243,7 @@ def remote_settings_compatible(saved, current):
 
 def poll(args, iteration, directory, record):
     from graft import amber_slurm
-    if record.get('mode') == amber_slurm.MODE:
+    if record.get('mode') in (amber_slurm.MODE, amber_slurm.MIXED):
         return amber_slurm.poll(args, iteration, directory, record)
     if record['iteration'] != iteration or record['db_path'] != str(args.db_path.resolve()):
         raise RuntimeError('Saved Amber run belongs to a different project/iteration')
@@ -380,6 +380,9 @@ def write_rankings(args, iteration, directory):
 def new_record(args, iteration, directory, ids):
     if getattr(args, 'use_slurm', False):
         from graft import amber_slurm
+        second = getattr(args, 'second_server', None)
+        if second and len(ids) > 1:
+            return amber_slurm.mixed_record(args, iteration, directory, ids, second)
         return amber_slurm.new_record(args, iteration, directory, ids)
     run_id = 'run-' + uuid.uuid4().hex
     record = {'run_id': run_id, 'compound_ids': ids, 'prepared': False,

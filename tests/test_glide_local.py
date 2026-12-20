@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from graft import glide_local as local, schrodinger_guard as guard
-from graft.config import glide_local_settings, load_project_toml
+from graft.config import glide_local_settings, load_project_toml, second_server_settings
 from graft.paths import stage_directory
 
 
@@ -26,6 +26,12 @@ def test_defaults_and_alias():
     assert glide_local_settings({'glide-local': True}) == config
     with pytest.raises(ValueError, match='disagree'):
         glide_local_settings({'glide_local': True, 'glide-local': False})
+
+
+@pytest.mark.parametrize('value', ['primer:0:/share', 'primer:192:share', 'primer:192', '-primer:2:/share'])
+def test_second_server_requires_host_slots_and_absolute_share(value):
+    with pytest.raises(ValueError, match='second-server'):
+        second_server_settings({'second-server': value})
 
 
 @pytest.fixture
@@ -91,6 +97,50 @@ def test_existing_uncertain_or_saved_slurm_work_is_never_moved(project):
     local.configure_backend(args, 1)
     assert args.schrodinger == suite and args.use_slurm
     assert not directory.is_symlink() and record.read_text() == '{"job_id": null}'
+
+
+def test_mixed_backend_checks_build_and_recovers_without_current_option(project, monkeypatch, tmp_path):
+    args = project
+    args.host = args.glide_host
+    args.glide_local = False
+    args.glide_shared_queue = True
+    args.db_path = tmp_path/'project.sqlite'
+    args.second_server = second_server_settings({
+        'second-server': f'primer:192:{tmp_path/"share"}',
+    })['second_server']
+    from graft import md_gbsa
+    def ssh(host, command, **kwargs):
+        from pathlib import Path
+        import shlex
+        pieces = shlex.split(command)
+        return Path(pieces[1]).read_text() if pieces[0] == 'cat' else pieces[1]
+    monkeypatch.setattr(md_gbsa, 'ssh', ssh)
+    monkeypatch.setattr(local, '_glide_builds', lambda transport: ('2026-1', '2026-4'))
+    (tmp_path/'share').mkdir()
+    local.configure_mixed_backend(args, 1)
+    saved = args.glide_mixed_backend
+    assert saved['builds'] == ['2026-1', '2026-4']
+    assert not saved['transport']['forward_project_licenses']
+    assert args.use_slurm and args.schrodinger == tmp_path/'suite'
+    assert saved['cpus'] == 192 and saved['primary'] == 'slurm-cpu:4'
+    assert not stage_directory(args.output, 1, 'glide').is_symlink()
+    args.second_server = None
+    monkeypatch.setattr(local, '_glide_builds', lambda transport: ('build', 'changed'))
+    local.configure_mixed_backend(args, 1)
+    assert args.glide_mixed_backend == saved
+    assert args.glide_mixed_admission_blocked
+
+
+def test_mixed_ssh_uses_primer_licenses(monkeypatch, tmp_path):
+    from graft import config
+    monkeypatch.setenv('SCHRODINGER_LICENSE_SERVERS', 'slurm-licenses:53000')
+    settings = dict(host='primer', remote_suite='/suite')
+    original = local.remote_command(settings, 'glide', ['input.in'], tmp_path)
+    assert 'slurm-licenses:53000' in original[-1]
+    mixed = local.remote_command(dict(settings, forward_project_licenses=False),
+                                 'glide', ['input.in'], tmp_path)
+    assert 'SCHRODINGER_LICENSE_SERVERS' not in mixed[-1]
+    assert config.schrodinger_license_servers() == 'slurm-licenses:53000'
 
 
 def test_missing_saved_client_blocks_without_recreation(project):

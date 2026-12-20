@@ -1,5 +1,81 @@
 # Graft Development Handoff
 
+## Extend optional second-server execution to LigPrep, CReM and Amber (2026-12-20)
+
+**Confirmed scope:** `second-server = "primer:192:/home1/prime_share"` adds
+capacity alongside Slurm for LigPrep, integrated CReM Generate and Amber GBSA
+as well as Glide. The coordinator and all database writes stay on the project
+host. The option applies to new work; saved native identities retain their
+original endpoints. REINVENT's existing training and sampling route is
+unchanged. Slurm Glide retains its independent 192-job shared-queue ceiling.
+
+**Implementation:** LigPrep partitions original compounds in proportion to the
+explicit host slots, or equally when Slurm uses native default slots. Each
+partition has its own native JobId, with the second server using its local
+JobServer and license settings. Publish the merged Maestro file only after
+both native jobs have been verified; preserve each original CMPID and all
+prepared states. Use the configured `glide-local-schrodinger` suite on the
+second server. Single-compound LigPrep requests stay on Slurm.
+
+Integrated CReM uses the existing Slurm calculator protocol over one SSH
+tunnel for the extra pool. Stage a copy of the Graft sources and iteration
+inputs under the shared directory; keep the configured CReM library read-only
+and verify its checksum and calculator versions on the second server. This
+route requires the fragment library at the configured absolute path on both
+servers. The coordinator hands out the same frozen site, planning and pose
+validation work. Set `generate-second-python` for a different absolute
+interpreter path; the default is `/home1/conda/envs/graft/bin/python`.
+
+Amber freezes the original candidate ranking and claims before splitting
+compounds by the CPU budgets. Slurm uses the existing one-compound array.
+The second server uses the existing locked SSH worker with its configured
+CPU count and the same GBSA calculation parameters. Both parts publish
+results independently and ranking waits for both. Set `amber-second-env`
+for a different AmberTools installation; the default is
+`/home1/amber26/envs/AmberTools26`. Single-compound requests stay on Slurm.
+
+**Verification:** an isolated LigPrep job on primer reached native DONE and
+its result was merged locally. An isolated one-slot primer CReM pool passed
+the version and library checks and returned a receptor clash result via the
+SSH tunnel. A separate primer AmberTools run minimized a toy complex,
+returned a finite GBSA score and committed it to its isolated database.
+Simultaneous production-sized Slurm and primer throughput was not tested.
+Production settings and jobs were left intact.
+
+## Optional second server for the shared Glide queue (2026-12-20)
+
+**Initial scope:** implement Glide first for an optional
+`second-server = "primer:192:/home1/prime_share"`.
+
+**Confirmed operation:** cap concurrent Slurm Glide jobs in the shared queue at
+192 per project iteration. Smaller CPU budgets or Slurm license availability
+can reduce admissions. Primer has independent licensing and uses its configured
+CPU budget. The user accepts treating scores from the two current builds as
+comparable until both installations are aligned on Schrödinger 2026-4. Score
+equivalence has not been measured.
+
+**Implementation:** configure the mixed queue only for fresh Glide iterations.
+Pin the primary suite and CPU options, SSH suite, shared directory, both builds
+and secondary CPU cap. Use `glide-local-schrodinger` for the secondary executable.
+Verify each Glide build, the common canonical shared path, and the remote
+localhost entry. A saved mixed run collects on its recorded endpoint even if the
+option is removed. Unavailable or changed builds withhold new mixed submissions.
+
+Keep one SQLite queue and the existing submission fence. Reserve live legacy
+Slurm groups against the 192-job cap. Apply the Slurm license inventory only to
+Slurm admissions. Submit secondary attempts via SSH on localhost with the
+server's own license settings and no Slurm queue arguments. Pin the native
+directory before submission and retain the link, native JobId and input
+checksums on restart. Stage exact grid and reference bytes by content hash on
+the share. Preserve terminal verification, timeout handling, constrained SP,
+result publication and score/pose selection. Retain shared attempt files for
+recovery and audit.
+
+**Observed evidence:** the EGFR Slurm launcher reported Glide script build
+110136 and primer reported 113132. The configured Slurm license servers
+reported 214 simultaneous SP jobs at the time of inspection. No production
+configuration was changed and no mixed native docking job was submitted.
+
 ## Certified full-parent pose assignment beyond the match cap (2026-12-19)
 
 **Observed evidence:** iteration 12 stopped before Slurm on CMPID_471986.

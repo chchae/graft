@@ -345,7 +345,7 @@ def submit(suite, command, directory):
 
 
 @contextmanager
-def submission_batch(suite):
+def submission_batch(suite, *, additional_suites=()):
     """Keep the cross-project fence locked for a finite admission wave.
 
     Never export/cache a native snapshot beyond this context. Every native
@@ -353,10 +353,11 @@ def submission_batch(suite):
     """
     with submission_guard(suite, 'glide') as live:
         valid = True
+        allowed = {Path(item).resolve() for item in (suite, *additional_suites)}
         def launch(requested_suite, command, directory):
-            if not valid or Path(requested_suite).resolve() != Path(suite).resolve():
+            if not valid or Path(requested_suite).resolve() not in allowed:
                 raise RuntimeError('Expired or mismatched Glide submission fence')
-            return _submit_guarded(suite, command, directory, live)
+            return _submit_guarded(requested_suite, command, directory, live)
         try:
             yield live, launch
         finally:

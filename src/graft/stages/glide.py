@@ -774,8 +774,10 @@ def _run_stage(args, ns):
         print(f"Iteration {iteration}: Glide waiting: {reason}.")
         return
 
-    from graft.glide_local import configure_backend
-    configure_backend(args, iteration)
+    from graft.glide_local import configure_backend, configure_mixed_backend
+    configure_mixed_backend(args, iteration)
+    if not getattr(args, 'glide_mixed_backend', None):
+        configure_backend(args, iteration)
 
     from graft.chemistry.scaffold import prepare_iteration_scaffold
     prepare_iteration_scaffold(args, iteration, include_generation=False)
@@ -788,6 +790,12 @@ def _run_stage(args, ns):
     signature = glide_root/'ligprep_input.sha256'
     if (signature.is_file() and ligprep_file.is_file()
             and signature.read_text().strip() != _input_sha256(ligprep_file).hex()):
+        if getattr(args, 'glide_mixed_backend', None):
+            from graft.stages import glide_shared
+            print('Glide: LigPrep input changed; collecting frozen mixed batches only.', flush=True)
+            glide_shared.reconcile(args, iteration, glide_root, c.create_best_pose_merger(glide_root),
+                                   merge_current_best)
+            return
         _recover_changed_ligprep_input(args, iteration, glide_root)
         return
 

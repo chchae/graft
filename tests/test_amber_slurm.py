@@ -150,6 +150,26 @@ def test_array_record_preserves_task_order_and_cpu_limit(project, count, budget)
     assert amber.load_job(project.output) == record
 
 
+def test_mixed_batch_pins_both_routes_and_recovers_after_option_removed(project, monkeypatch):
+    project.second_server = dict(host='primer', cpus=192, directory='/home1/prime_share')
+    project.amber_second_env = '/home1/amber26/envs/AmberTools26'
+    record = amber.new_record(project, 1, project.output, [1, 2, 3, 4])
+    primary, secondary = record['parts']
+    assert record['mode'] == slurm.MIXED and amber.load_job(project.output) == record
+    assert (primary['mode'], primary['compound_ids'], primary['cpus']) == (slurm.ARRAY, [1, 2, 3], 384)
+    assert (secondary['mode'], secondary['compound_ids'], secondary['cpus']) == ('ssh', [4], 192)
+    project.second_server = None
+    calls = []
+
+    def child(args, iteration, folder, saved):
+        calls.append((args.amber_remote['host'], args.amber_cpus, saved['compound_ids']))
+        return False
+
+    monkeypatch.setattr(amber, 'poll', child)
+    assert not slurm.poll(project, 1, project.output, record)
+    assert calls == [('slurm', 384, [1, 2, 3]), ('primer', 192, [4])]
+
+
 def legacy_record(project):
     """Saved pre-array format must remain recoverable without conversion."""
     ids = list(range(1, 501))

@@ -4,10 +4,13 @@ Run with the installed Schrodinger Python. This helper never submits jobs.
 """
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tarfile
+import tempfile
 
 
 def license_exhausted(text):
@@ -162,6 +165,27 @@ def ordinary_plan(request, structure):
                 source='shared:'+hashlib.sha256(json.dumps(packing,sort_keys=True).encode()).hexdigest())
 
 
+def _shared_input(source, expected, shared):
+    # Content-addressed assets can be used by many concurrent batch attempts.
+    target = shared/expected/source.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
+        with tempfile.NamedTemporaryFile(dir=target.parent) as temporary:
+            with source.open('rb') as stream:
+                shutil.copyfileobj(stream, temporary)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+            if checksum(temporary.name) != expected:
+                raise RuntimeError('Glide input changed while copying to the shared server')
+            try:
+                os.link(temporary.name, target)
+            except FileExistsError:
+                pass
+    if target.is_symlink() or checksum(target) != expected:
+        raise RuntimeError('Saved shared Glide input differs from its frozen checksum')
+    return target
+
+
 def prepare(request, structure):
     payload = request['payload']
     for path, expected in payload['files'].items():
@@ -195,7 +219,10 @@ def prepare(request, structure):
     replacements = dict(LIGANDFILE=str(ligands.resolve()))
     for key in ('GRIDFILE', 'REF_LIGAND_FILE'):
         path = Path(options[key].strip('"'))
-        replacements[key] = str((path if path.is_absolute() else original.parent/path).resolve())
+        path = (original.parent/path).resolve()
+        if request.get('shared_inputs'):
+            path = _shared_input(path, payload['files'][str(path)], Path(request['shared_inputs']))
+        replacements[key] = str(path)
     for key, value in replacements.items():
         text, count = re.subn(r'^\s*'+key+r'\s+[^\n]+$', lambda m: key+' '+value, text, flags=re.M)
         if count != 1:

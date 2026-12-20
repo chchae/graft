@@ -53,7 +53,9 @@ def _run_stage(args, iteration):
             record = amber_gbsa.new_record(args, iteration, directory, ids)
     if record is not None:
         supervised = os.environ.get('GRAFT_SUPERVISED') == '1'
-        work_started(f'Iteration {iteration}: Amber screening/recovery of {len(record["compound_ids"])} compounds on {args.amber_remote["host"]}.',
+        hosts = ', '.join(dict.fromkeys(part['settings']['host'] for part in record.get('parts', ())))
+        hosts = hosts or args.amber_remote['host']
+        work_started(f'Iteration {iteration}: Amber screening/recovery of {len(record["compound_ids"])} compounds on {hosts}.',
                      level=2 if supervised and saved is not None else 1)
         if not amber_gbsa.poll(args, iteration, directory, record):
             if not supervised:

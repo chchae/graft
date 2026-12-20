@@ -18,6 +18,7 @@ CREM_CANDIDATE_SELECTION = {
     'global_anchors': 256,
 }
 GLIDE_SLURM_MEMORY_MB = 2048
+GLIDE_SLURM_MAX_JOBS = 192
 GLIDE_LICENSE_RETRY_DELAY_SECONDS = 30
 GLIDE_LICENSE_RETRY_CPUS = 1
 GLIDE_SHARED_CPU_RESERVATION = 1  # NJOBS=1 is a serial native job (verified with 2026-1).
@@ -719,6 +720,9 @@ def amber_settings(config: dict[str, Any], base: Path) -> dict[str, Any]:
     if charge not in ('bcc', 'abcg2'):
         raise ValueError('amber-charge-method must be bcc or abcg2')
     settings['amber_charge_method'] = charge
+    settings['amber_second_env'] = _require_absolute_unix_path(
+        config.get('amber-second-env', '/home1/amber26/envs/AmberTools26'),
+        'amber-second-env', 'an absolute remote path')
     return settings
 
 
@@ -766,6 +770,23 @@ def glide_local_settings(config: dict[str, Any]) -> dict[str, Any]:
             config.get(name, default), name, 'an absolute remote/shared path'
         )
     return result
+
+
+def second_server_settings(config):
+    value = config.get('second-server')
+    if value is None:
+        return {'second_server': None}
+    if not isinstance(value, str) or value.count(':') != 2:
+        raise ValueError('second-server must use host:cores:/shared/path')
+    host, cores, directory = value.split(':')
+    host = _require_ssh_host_entry(host, 'second-server host')
+    if not re.fullmatch(r'[1-9][0-9]*', cores):
+        raise ValueError('second-server cores must be a positive integer')
+    directory = _require_absolute_unix_path(directory, 'second-server path', 'an absolute shared path')
+    return {'second_server': dict(host=host, cpus=int(cores), directory=directory),
+            'generate_second_python': _require_absolute_unix_path(
+                config.get('generate-second-python', '/home1/conda/envs/graft/bin/python'),
+                'generate-second-python', 'an absolute remote path')}
 
 
 def schrodinger_stage_hosts(config: dict[str, Any]) -> dict[str, str]:
@@ -1199,6 +1220,7 @@ def load_project_toml(path: str | Path) -> dict[str, Any]:
     settings = {
         **attraction_point_settings(config),
         **glide_local_settings(config),
+        **second_server_settings(config),
         **prime_gbsa_local_settings(config),
         **distribution_settings(config),
         **md_gbsa_settings(config, base),

@@ -7,6 +7,7 @@ from graft.states import CompoundState as State
 from graft import _core as c
 from graft import database
 from graft.stages._logging import work_started, timed_stage
+from graft.stages import ligprep_mixed
 
 
 @timed_stage("LigPrep stage worker")
@@ -33,6 +34,16 @@ def _run_stage(args, requested_iteration):
     rows = database.ligprep_pending_rows(args.db_path, iteration, args.synthetic_feasibility_enabled)
     outdir = stage_directory(args.output, iteration, 'ligprep')
     active = load_job(outdir)
+    if (active is not None and active.get('mode') == ligprep_mixed.MODE
+            and not set(active['compound_ids']) & {row[0] for row in rows}):
+        with c.open_sqlite(args.db_path) as conn:
+            completed = {cid for cid, state in _database_queries._legacy_ligprep_state_rows(conn, (iteration,))
+                         if state not in {State.GENERATED, State.SYNTHETIC_RUNNING, State.LIGPREP_RUNNING}}
+        if set(active['compound_ids']) <= completed and (outdir/'ligprep.maegz').is_file():
+            job_file(outdir).unlink()
+            active = None
+        else:
+            raise RuntimeError('Saved mixed LigPrep claims or published output are missing')
     if not rows:
         # A crash may follow the state commit but precede record removal.
         # Retire only a known terminal job whose original claims all survived.
@@ -80,6 +91,21 @@ def _run_stage(args, requested_iteration):
 
     action = "recovering saved LigPrep job" if active else "starting LigPrep"
     work_started(f"Iteration {iteration}: {action} for {len(rows)} compounds.")
+    ids = [r[0] for r in rows]
+    if (active and active.get('mode') == ligprep_mixed.MODE
+            or active is None and len(rows) > 1 and getattr(args, 'use_slurm', False)
+            and getattr(args, 'second_server', None)):
+        active = active or ligprep_mixed.create(args, outdir, rows)
+        if set(ids) != set(active['compound_ids']):
+            raise RuntimeError('Saved mixed LigPrep claims differ from the stage claims')
+        output_file = ligprep_mixed.poll(args, outdir, active)
+        if output_file is None:
+            return
+        c.set_compound_state(ids, State.LIGPREPPED, db_path=args.db_path)
+        job_file(outdir).unlink()
+        print(f"Iteration {iteration}: LigPrep done for {len(ids)} compounds.")
+        print(f"Output: {output_file}")
+        return
     outdir.mkdir(parents=True, exist_ok=True)
     input_file = outdir / "input_all.smi"
     if active is None:
@@ -87,7 +113,6 @@ def _run_stage(args, requested_iteration):
             for cid, name, smiles in rows:
                 f.write(f"{smiles}\tCMPID_{cid}\n")
 
-    ids = [r[0] for r in rows]
     try:
         output_file = c.run_ligprep_once(
             schrodinger=args.schrodinger,

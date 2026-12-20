@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import subprocess
 import time
 import threading
 
@@ -51,7 +52,7 @@ def shared_project(project, monkeypatch):
     database.freeze_glide_shared_plan(args.db_path,1,10,plan['source'],plan['tasks'],plan['missing'])
     launches = []
     @contextmanager
-    def batch(suite):
+    def batch(suite, *, additional_suites=()):
         def launch(suite, command, directory):
             jid = f'native-{len(launches)}'
             launches.append((jid,command,directory))
@@ -87,6 +88,96 @@ def test_pool_uses_global_cpu_budget_and_multiple_concurrent_claims(shared_proje
     assert len(launches)==2
     with pytest.raises(RuntimeError,match='plan changed'):
         database.freeze_glide_shared_plan(args.db_path,1,10,'changed',plan['tasks'],[])
+
+
+@pytest.mark.parametrize('slurm_licenses', [1, 0, None])
+def test_mixed_pool_uses_independent_licenses_and_collects_from_pinned_server(
+        shared_project, monkeypatch, tmp_path, slurm_licenses):
+    args, root, _, launches, _ = shared_project
+    remote = tmp_path/'share'
+    suite = remote/'client'
+    args.glide_mixed_backend = dict(primary='slurm-cpu:1', suite=str(suite), cpus=1,
+                                   transport=dict(host='primer', shared_root=str(remote)))
+    original_fence = shared.submission_batch
+    @contextmanager
+    def fence(primary, *, additional_suites):
+        assert primary == args.schrodinger and additional_suites == (suite,)
+        with original_fence(primary) as value:
+            yield value
+    monkeypatch.setattr(shared, 'submission_batch', fence)
+    inventory = []
+    def capacity(client):
+        inventory.append(client)
+        if slurm_licenses is None:
+            raise OSError('Slurm license check unavailable')
+        return dict(total=1, available=slurm_licenses)
+    monkeypatch.setattr(shared, 'license_capacity', capacity)
+
+    shared.service_pass(args, 1, root, 'merge', lambda *a: None)
+
+    assert inventory == [args.schrodinger]
+    assert len(launches) == (2 if slurm_licenses else 1)
+    if slurm_licenses:
+        assert launches[0][1][0] == args.schrodinger/'glide' and 'slurm-cpu:1' in launches[0][1]
+    secondary = launches[-1]
+    assert secondary[1][0] == suite/'glide' and 'localhost:1' in secondary[1]
+    assert '-QARGS' not in secondary[1]
+    folder = secondary[2]
+    assert folder.is_symlink()
+    for field in ('GRIDFILE', 'REF_LIGAND_FILE', 'LIGANDFILE'):
+        value = native.fields((folder/'glide.in').read_text())[field]
+        assert Path(value).is_relative_to(remote) and Path(value).is_file()
+    ready = next(t for t in database.glide_license_retries(args.db_path, 1, state='running')
+                 if shared.attempt_directory(root, t) == folder)
+    record = glide_recovery.load_record(folder)
+    record['downloaded'] = True
+    glide_recovery.save_record(folder, record)
+    log, out = glide_recovery.output_paths(folder)
+    log.write_text('native DONE')
+    write_poses(out, [Pose(ready['payload']['ids'][0], -12, index=1)])
+    def status_rows(client, jid, directory):
+        assert client == (suite if directory == folder else args.schrodinger)
+        return [dict(jobId=jid, status='DONE' if directory == folder else 'RUNNING')]
+    monkeypatch.setattr(shared, 'job_details', status_rows)
+    def group_status(client, directory, *positional, jobs, **kwargs):
+        assert client == (suite if directory == folder else args.schrodinger)
+        return jobs[0]['status']
+    monkeypatch.setattr(shared, 'group_status', group_status)
+    shared.reconcile(args, 1, root, 'merge', lambda *a: None)
+    assert database.glide_license_retries(args.db_path, 1, task_id=ready['id'], state='done')
+    assert len(launches) == (2 if slurm_licenses else 1)
+
+
+def test_missing_second_server_attempt_link_cannot_switch_backends(shared_project, tmp_path):
+    args, root, _, _, _ = shared_project
+    args.glide_mixed_backend = dict(suite=str(tmp_path/'client'),
+                                   transport=dict(shared_root=str(tmp_path/'share')))
+    task = database.glide_license_retries(args.db_path, 1)[0]
+    folder = shared.attempt_directory(root, task)
+    folder.parent.mkdir(parents=True)
+    folder.with_name(folder.name+'.second').touch()
+    with pytest.raises(RuntimeError, match='attempt link is missing'):
+        shared._attempt_suite(args, folder)
+
+
+@pytest.mark.parametrize('mixed', [False, True])
+def test_slurm_glide_cap_counts_legacy_reservations_and_excludes_primer(
+        shared_project, monkeypatch, tmp_path, mixed):
+    args, root, group, launches, _ = shared_project
+    args.use_slurm = True
+    args.glide_cpus = 400
+    if mixed:
+        remote = tmp_path/'share'
+        args.glide_mixed_backend = dict(primary='slurm-cpu:400', suite=str(remote/'client'), cpus=2,
+                                       transport=dict(host='primer', shared_root=str(remote)))
+    monkeypatch.setattr(shared, 'license_capacity', lambda *_: dict(total=400, available=400))
+    glide_recovery.save_record(group, dict(job_id='legacy', command=['glide', '-HOST', 'slurm-cpu:191'],
+                                          downloaded=False))
+    shared.service_pass(args, 1, root, 'merge', lambda *a: None)
+    shared.service_pass(args, 1, root, 'merge', lambda *a: None)
+    hosts = [command[command.index('-HOST')+1] for _, command, _ in launches]
+    assert hosts.count('slurm-cpu:1') == 1
+    assert hosts.count('localhost:1') == (2 if mixed else 0)
 
 
 def test_pool_honors_licenses_and_retains_uncertain_launch(shared_project,monkeypatch):

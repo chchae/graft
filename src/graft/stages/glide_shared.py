@@ -16,7 +16,8 @@ from graft.config import (GLIDE_SHARED_CPU_RESERVATION, GLIDE_SHARED_TARGET_SECO
                           GLIDE_SHARED_MIN_COMPOUNDS, GLIDE_SHARED_BATCH_MULTIPLIER,
                           GLIDE_SHARED_QUERY_WORKERS, GLIDE_SHARED_PREPARE_WORKERS,
                           GLIDE_SHARED_ADMISSION_WAVE, GLIDE_SHARED_POLL_SECONDS,
-                          GLIDE_SLURM_MEMORY_MB, GLIDE_LICENSE_RETRY_DELAY_SECONDS,
+                          GLIDE_SLURM_MAX_JOBS, GLIDE_SLURM_MEMORY_MB,
+                          GLIDE_LICENSE_RETRY_DELAY_SECONDS,
                           schrodinger_job_options)
 from graft.glide_capacity import license_capacity
 from graft.glide_license_inputs import license_exhausted, license_failure_inputs
@@ -51,9 +52,24 @@ def attempt_directory(root, task):
     return root/'license-retries'/f"task_{task['id']}"/f"attempt_{task['attempts']}"
 
 
+def _second_attempt(backend, folder):
+    return Path(backend['transport']['shared_root'])/'attempts'/folder.parent.name/folder.name
+
+
+def _attempt_suite(args, folder):
+    if not folder.is_symlink():
+        if folder.with_name(folder.name+'.second').exists():
+            raise RuntimeError(f'Saved second-server Glide attempt link is missing: {folder}')
+        return args.schrodinger
+    backend = getattr(args, 'glide_mixed_backend', None)
+    if not backend or folder.resolve() != _second_attempt(backend, folder) or not folder.is_dir():
+        raise RuntimeError(f'Saved second-server Glide attempt is missing or changed: {folder}')
+    return Path(backend['suite'])
+
+
 def _runtime(args, iteration, task, folder, rows=None):
     record = load_record(folder)
-    rows = job_details(args.schrodinger, record['job_id'], folder) if rows is None else rows
+    rows = job_details(_attempt_suite(args, folder), record['job_id'], folder) if rows is None else rows
     parent = next(r for r in rows if r['jobId'] == record['job_id'])
     try:
         start = datetime.fromisoformat(parent['timeStarted'].replace('Z', '+00:00'))
@@ -71,13 +87,14 @@ def reconcile(args, iteration, root, merger, merge_best, *, wakeup=None):
         futures = {}
         for task in database.glide_license_retries(args.db_path, iteration, state='running'):
             folder = attempt_directory(root, task)
+            suite = _attempt_suite(args, folder)
             record = load_record(folder)
             if not record or not record.get('job_id'):
                 continue  # Claims and uncertain launch intents keep their reservation.
-            future = pool.submit(copy_context().run, job_details, args.schrodinger, record['job_id'], folder)
-            futures[future] = task, folder, record
+            future = pool.submit(copy_context().run, job_details, suite, record['job_id'], folder)
+            futures[future] = task, folder, record, suite
         for future in as_completed(futures):
-            task, folder, record = futures[future]
+            task, folder, record, suite = futures[future]
             try:
                 rows = future.result()
             except (JobStatusUnavailable, subprocess.SubprocessError) as exc:
@@ -87,12 +104,12 @@ def reconcile(args, iteration, root, merger, merge_best, *, wakeup=None):
                 database.record_glide_native_terminal(args.db_path, task, record['job_id'], rows)
                 if wakeup is not None:
                     wakeup.set()
-            probes.append((task, folder, rows))
+            probes.append((task, folder, rows, suite))
     # Only this collector publishes scores/poses. Native queries above may
     # release CPU capacity, but never mark scientific work complete.
-    for task, folder, rows in probes:
+    for task, folder, rows, suite in probes:
         log, output = output_paths(folder)
-        status = group_status(args.schrodinger, folder, log, output, [],
+        status = group_status(suite, folder, log, output, [],
                               timeout_seconds=getattr(args, 'glide_job_timeout', 1800), jobs=rows,
                               compound_count=len(set(task['payload']['ids'])),
                               job_label=f"task {task['id']}")
@@ -100,7 +117,7 @@ def reconcile(args, iteration, root, merger, merge_best, *, wakeup=None):
             continue
         record = load_record(folder)
         if not record.get('downloaded'):
-            subprocess.run([str(args.schrodinger/'jsc'), 'download', '--cwd', record['job_id']], cwd=folder,
+            subprocess.run([str(suite/'jsc'), 'download', '--cwd', record['job_id']], cwd=folder,
                            check=True, capture_output=True, text=True, timeout=60)
             record['downloaded'] = True
             save_record(folder, record)
@@ -119,7 +136,7 @@ def reconcile(args, iteration, root, merger, merge_best, *, wakeup=None):
             # Group files are published immediately. A separate SQLite barrier
             # fences GBSA until the root merged library has caught up as well.
             database.glide_shared_publication(args.db_path, iteration, True)
-            sources = timeout_pose_files(args.schrodinger, folder) if has_timeouts(record) else None
+            sources = timeout_pose_files(suite, folder) if has_timeouts(record) else None
             retry._collect(args, iteration, root, task, folder, output, lambda *a: None, merger,
                            pose_inputs=sources)
             changed = True
@@ -139,17 +156,19 @@ def reconcile(args, iteration, root, merger, merge_best, *, wakeup=None):
 def _cpu_capacity(args, root):
     """Reserve legacy parents until their full native trees are terminal."""
     host = getattr(args, 'glide_host', args.host)
-    explicit = schrodinger_job_options(host, getattr(args, 'glide_cpus', None))[1]
+    backend = getattr(args, 'glide_mixed_backend', None)
+    explicit = backend['primary'] if backend else schrodinger_job_options(host, getattr(args, 'glide_cpus', None))[1]
     hosts = {}
     for entry in explicit.split():
         name, colon, n = entry.rpartition(':')
         if not colon or not n.isdigit() or int(n) < 1:
             raise RuntimeError('Shared Glide requires an explicit CPU budget')
         hosts[name] = hosts.get(name, 0)+int(n)
+    primary_slots = sum(hosts.values())
     for path in root.glob('ref_*/glide_job.json'):
         record = load_record(path.parent)
         if not record or not record.get('job_id'):
-            return {}
+            return {}, 0
         if record.get('downloaded') and (not has_timeouts(record) or record.get('timeout_results_imported')):
             continue
         rows = job_details(args.schrodinger, record['job_id'], path.parent)
@@ -157,18 +176,29 @@ def _cpu_capacity(args, root):
             continue
         command = record.get('command', [])
         if '-HOST' not in command:
-            return {}
+            return {}, 0
         for entry in command[command.index('-HOST')+1].split():
             name, colon, n = entry.rpartition(':')
             if not colon or not n.isdigit() or name not in hosts:
-                return {}
+                return {}, 0
             hosts[name] -= int(n)
-    return hosts if all(n >= 0 for n in hosts.values()) else {}
+    if not all(n >= 0 for n in hosts.values()):
+        return {}, 0
+    available_primary_slots = sum(hosts.values())
+    primary_capacity = available_primary_slots//GLIDE_SHARED_CPU_RESERVATION
+    if backend or getattr(args, 'use_slurm', False):
+        legacy_slots = primary_slots-available_primary_slots
+        primary_capacity = max(0, min(primary_capacity, GLIDE_SLURM_MAX_JOBS-legacy_slots))
+    if backend:
+        hosts['localhost'] = backend['cpus']
+    return hosts, primary_capacity
 
 
 def _admit(args, iteration, root, future, capacity_hint):
     if future.done():
         future.result()
+    if getattr(args, 'glide_mixed_admission_blocked', False):
+        return
     counts = database.glide_queue_counts(args.db_path, iteration, time.time())
     released = database.glide_terminal_reservations(args.db_path, iteration)
     computing = counts['running']-len(released)
@@ -183,21 +213,33 @@ def _admit(args, iteration, root, future, capacity_hint):
         return
     if future.done():
         future.result()
+    backend = getattr(args, 'glide_mixed_backend', None)
+    additional = {'additional_suites': (Path(backend['suite']),)} if backend else {}
     try:
-        with submission_batch(args.schrodinger) as (_, launch):
+        with submission_batch(args.schrodinger, **additional) as (_, launch):
             try:
                 inventory = license_capacity(args.schrodinger)
-            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
                 print(f'Glide shared admission waiting: cannot verify licenses: {exc}', flush=True)
-                return
-            hosts = _cpu_capacity(args, root)
-            capacity = min(sum(hosts.values())//GLIDE_SHARED_CPU_RESERVATION, inventory['total'])
-            capacity_hint[:] = [capacity, time.monotonic()]
+                if not backend:
+                    return
+                inventory = dict(total=0, available=0)  # Only the Slurm route uses this inventory.
+            hosts, primary_cpu_capacity = _cpu_capacity(args, root)
+            second_slots = hosts.get('localhost', 0) if backend else 0
+            primary_capacity = min(primary_cpu_capacity, inventory['total'])
+            capacity = primary_capacity + second_slots//GLIDE_SHARED_CPU_RESERVATION
+            # The per-host and per-license limits below enforce the mixed budget.
+            # Existing Slurm jobs must not consume primer's independent allowance.
+            claim_limit = sum(hosts.values())//GLIDE_SHARED_CPU_RESERVATION if backend else capacity
+            capacity_hint[:] = [claim_limit, time.monotonic()]
             released = database.glide_terminal_reservations(args.db_path, iteration)
             running = database.glide_license_retries(args.db_path, iteration, state='running')
             active, unlaunched = [], []
+            primary_running = 0
             for task in running:
-                record = load_record(attempt_directory(root, task))
+                folder = attempt_directory(root, task)
+                suite = _attempt_suite(args, folder)
+                record = load_record(folder)
                 if task['id'] in released:
                     if not record or record.get('job_id') != released[task['id']]:
                         raise RuntimeError('Glide terminal reservation differs from the saved native JobId')
@@ -210,41 +252,69 @@ def _admit(args, iteration, root, future, capacity_hint):
                     unlaunched.append(task)
                     continue
                 host = record['command'][record['command'].index('-HOST')+1].split(':')[0]
+                if backend and (host == 'localhost') != (suite == Path(backend['suite'])):
+                    raise RuntimeError('Saved Glide HOST differs from the pinned attempt backend')
                 if host not in hosts:
                     return
+                if not backend or host != 'localhost':
+                    primary_running += 1
                 hosts[host] -= GLIDE_SHARED_CPU_RESERVATION
-            free = min(max(0, capacity-len(active))+len(unlaunched), inventory['available'],
-                       GLIDE_SHARED_ADMISSION_WAVE)
+            primary_free = min(max(0, primary_capacity-primary_running), inventory['available'])
+            second_free = max(0, hosts.get('localhost', 0))//GLIDE_SHARED_CPU_RESERVATION if backend else 0
+            free = min(primary_free+second_free, GLIDE_SHARED_ADMISSION_WAVE)
+            license_label = 'slurm-licenses' if backend else 'licenses'
             print(f'Glide pool: running={len(active)}/{capacity}, collecting={len(released)}, '
-                  f'licenses={inventory["available"]}, submit<={free}.', flush=True)
-            if inventory['available'] == 0:
+                  f'{license_label}={inventory["available"]}, submit<={free}.', flush=True)
+            if not backend and inventory['available'] == 0:
                 print(f'Glide shared pool: waiting for free licenses; '
                       f'recheck in {getattr(args, "poll_interval", 30)}s.', flush=True)
                 return
             claimed = []
             for _ in range(free):
-                if unlaunched:
-                    task = unlaunched.pop(0)
-                else:
+                available = [h for h, n in hosts.items() if n >= GLIDE_SHARED_CPU_RESERVATION
+                             and (primary_free or (backend and h == 'localhost'))]
+                if not available:
+                    break
+                task, host = None, None
+                for candidate in unlaunched:
+                    folder = attempt_directory(root, candidate)
+                    eligible = available
+                    if backend and (folder.is_symlink() or folder.exists()):
+                        eligible = [h for h in available if (h == 'localhost') == folder.is_symlink()]
+                    if eligible:
+                        task, host = candidate, max(eligible, key=hosts.get) if backend else eligible[0]
+                        unlaunched.remove(candidate)
+                        break
+                if task is None:
+                    host = max(available, key=hosts.get) if backend else available[0]
                     tid = database.claim_glide_license_retry(args.db_path, iteration, time.time(),
-                                                            max_running=capacity, computing_only=True)
+                                                            max_running=claim_limit, computing_only=True)
                     if tid is None:
                         break
                     task = database.glide_license_retries(args.db_path, iteration, task_id=tid)[0]
-                host = next((h for h, n in hosts.items() if n >= GLIDE_SHARED_CPU_RESERVATION), None)
-                if host is None:
-                    break  # The durable unlaunched claim is recovered on the next pass.
                 folder = attempt_directory(root, task)
-                folder.mkdir(parents=True, exist_ok=True)
-                claimed.append((task, folder, host))
+                if backend and host == 'localhost' and not folder.is_symlink():
+                    target = _second_attempt(backend, folder)
+                    target.mkdir(parents=True, exist_ok=True)
+                    folder.parent.mkdir(parents=True, exist_ok=True)
+                    folder.symlink_to(target, target_is_directory=True)
+                else:
+                    folder.mkdir(parents=True, exist_ok=True)
+                if backend and host == 'localhost':
+                    folder.with_name(folder.name+'.second').touch()
+                claimed.append((task, folder, host, _attempt_suite(args, folder)))
                 hosts[host] -= GLIDE_SHARED_CPU_RESERVATION
+                if not backend or host != 'localhost':
+                    primary_free -= 1
             with ThreadPoolExecutor(max_workers=GLIDE_SHARED_PREPARE_WORKERS) as inputs:
                 prepared = []
-                for task, folder, host in claimed:
+                for task, folder, host, suite in claimed:
                     request = dict(action='prepare', payload=task['payload'], output=str(folder.resolve()))
+                    if backend and host == 'localhost':
+                        request['shared_inputs'] = str(Path(backend['transport']['shared_root'])/'inputs')
                     prepared.append(inputs.submit(copy_context().run, retry._helper, args, folder, request))
                 try:
-                    for (task, folder, host), preparation in zip(claimed, prepared):
+                    for (task, folder, host, suite), preparation in zip(claimed, prepared):
                         if future.done():
                             future.result()
                         result = preparation.result()
@@ -253,8 +323,12 @@ def _admit(args, iteration, root, future, capacity_hint):
                         work_started(f'Glide shared pool: submitting task {task["id"]}, '
                                      f'reference {task["reference_id"]}, '
                                      f'compounds={len(set(task["payload"]["ids"]))}.')
-                        c.submit_glide(args.schrodinger, Path(result['input']), folder, host+':1',
-                            memory_mb=GLIDE_SLURM_MEMORY_MB if getattr(args, 'use_slurm', False) else None,
+                        if backend:
+                            print(f'Glide task {task["id"]}: execution host='
+                                  f'{backend["transport"]["host"] if host == "localhost" else host}.', flush=True)
+                        c.submit_glide(suite, Path(result['input']), folder, host+':1',
+                            memory_mb=GLIDE_SLURM_MEMORY_MB if getattr(args, 'use_slurm', False)
+                            and (not backend or host != 'localhost') else None,
                             submitter=launch)
                 finally:
                     for preparation in prepared:
@@ -310,6 +384,8 @@ def service(args, iteration, root, merger, merge_best, legacy_jobs=(), extractor
             while True:
                 service_pass(args, iteration, root, merger, merge_best, pending, extractor,
                              collect_legacy, capacity_hint, collector_future=future)
+                if getattr(args, 'glide_mixed_admission_blocked', False):
+                    return  # Let the next worker recheck builds after collecting saved work.
                 counts = database.glide_queue_counts(args.db_path, iteration, time.time())
                 if not counts['pending'] and not counts['running'] and not pending:
                     return

@@ -37,7 +37,12 @@ def settings(args, iteration, folder):
     return cfg
 
 
-def _fingerprint(cfg, parents):
+# Prior scientific fingerprints used a hash of this coordinator module. The
+# previous hash permits recovery after adding the optional calculator route.
+_PRE_SECOND_SERVER_SOURCE = 'b058998474bfa4511484cb944a88cf440f8138ebb4fd214f8e78afd6194de00f'
+
+
+def _fingerprint(cfg, parents, *, previous_source=False):
     operational = {'config-path','out-dir','history','reference-smiles','reference-source-db',
                    'max-seconds','processes','batch-size','result-buffer-size','result-buffer-seconds',
                    'grace-seconds','log-level','log-interval','log-structures'}
@@ -56,6 +61,8 @@ def _fingerprint(cfg, parents):
                          'combichem_slurm_worker.py','combichem_compute.py','combichem_distributed.py'):
             frozen['implementation'][filename] = growth.file_sha256(Path(__file__).with_name(filename))
         frozen['files']['remote-env-script'] = growth.file_sha256(cfg['remote-env-script'])
+    if previous_source:
+        frozen['implementation']['crem_generate.py'] = _PRE_SECOND_SERVER_SOURCE
     return hashlib.sha256(json.dumps(dict(settings=frozen,parents=parents),sort_keys=True).encode()).hexdigest()
 
 
@@ -138,11 +145,16 @@ def run_stage(args, requested_iteration):
         from graft.stages.crem_parent_pose import bind_parents
         parents = bind_parents(args, iteration, folder, parents)
     fingerprint = _fingerprint(cfg, parents)
+    if (saved and saved['plan']['fingerprint'] != fingerprint
+            and saved['plan']['fingerprint'] == _fingerprint(cfg, parents, previous_source=True)):
+        fingerprint = saved['plan']['fingerprint']
     protocol = (saved['plan']['protocol'] if saved else
                 'crem_parent_docking_mcs_v1' if iteration > 1 else 'crem_pipeline_single_expansion_v1')
     plan = dict(protocol=protocol,target_count=args.target_count,
                 elite_count=args.elite_count,score_source=score_source,parents=parents,fingerprint=fingerprint)
     plan['candidate_selection'] = cfg['crem-selection']
+    from graft.stages import crem_second_server
+    second = crem_second_server.configure(args, folder, saved) if cfg.get('execution-backend')=='slurm' else None
     database.freeze_crem_generation(args.db_path, iteration, plan)
     from graft.stages.crem_elites import export_elites
     export_elites(args.output, iteration, plan)
@@ -165,7 +177,8 @@ def run_stage(args, requested_iteration):
                         'excluded-smiles-sha256':growth.file_sha256(snapshot)})
         flags=SimpleNamespace(export_only=False,debug=False,trace=False)
         with allocation(cfg,flags) as session:
-            growth.supervise(cfg, db, iteration)
+            with crem_second_server.calculators(cfg, second):
+                growth.supervise(cfg, db, iteration)
             info = database.growth_run_info(db)
             if info['stop_reason'] not in ('target_count','exhausted'):
                 raise RuntimeError(f'CReM generation remains incomplete ({info["stop_reason"]}); saved work retained')
