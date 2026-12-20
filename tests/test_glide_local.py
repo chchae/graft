@@ -99,6 +99,24 @@ def test_existing_uncertain_or_saved_slurm_work_is_never_moved(project):
     assert not directory.is_symlink() and record.read_text() == '{"job_id": null}'
 
 
+@pytest.mark.parametrize('remote_build', [
+    'Script version 113132, Schrodinger python version 95132\n',
+    'unrecognized version output',
+])
+def test_glide_build_preflight_parses_native_output(monkeypatch, remote_build):
+    from graft import md_gbsa
+    local_build = 'Script version 110136, Schrodinger python version 92136'
+    monkeypatch.setattr(local.subprocess, 'check_output',
+                        lambda *a, **k: local_build+'\n')
+    monkeypatch.setattr(md_gbsa, 'ssh', lambda *a, **k: remote_build)
+    transport = dict(local_suite='/primary', remote_suite='/secondary', host='primer')
+    if remote_build.startswith('Script version'):
+        assert local._glide_builds(transport) == (local_build, remote_build.strip())
+    else:
+        with pytest.raises(RuntimeError, match='Cannot verify the Glide build'):
+            local._glide_builds(transport)
+
+
 def test_mixed_backend_checks_build_and_recovers_without_current_option(project, monkeypatch, tmp_path):
     args = project
     args.host = args.glide_host
