@@ -3,9 +3,11 @@
 No pickle restart can reset live native jobs. The single collector publishes
 poses while the submitter fills a bounded, cross-project-fenced admission wave.
 """
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 from datetime import datetime
+import os
 from pathlib import Path
 from threading import Event
 import subprocess
@@ -14,7 +16,8 @@ import time
 from graft import _core as c, database
 from graft.config import (GLIDE_SHARED_CPU_RESERVATION, GLIDE_SHARED_TARGET_SECONDS,
                           GLIDE_SHARED_MIN_COMPOUNDS, GLIDE_SHARED_BATCH_MULTIPLIER,
-                          GLIDE_SHARED_QUERY_WORKERS, GLIDE_SHARED_PREPARE_WORKERS,
+                          GLIDE_SHARED_QUERY_WORKERS, GLIDE_SHARED_PLAN_WORKERS,
+                          GLIDE_SHARED_PREPARE_WORKERS,
                           GLIDE_SHARED_ADMISSION_WAVE, GLIDE_SHARED_POLL_SECONDS,
                           GLIDE_SLURM_MAX_JOBS, GLIDE_SLURM_MEMORY_MB,
                           GLIDE_LICENSE_RETRY_DELAY_SECONDS,
@@ -29,21 +32,47 @@ from graft.stages._logging import work_started
 
 
 def enroll(args, iteration, entries, inputs, default_batch):
+    if not entries:
+        return
+    started = time.monotonic()
     baseline = database.glide_observed_batch_size(args.db_path, iteration, default_batch, GLIDE_SHARED_TARGET_SECONDS)
     target = baseline * GLIDE_SHARED_BATCH_MULTIPLIER
+    available = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 1)
+    workers = min(len(entries), GLIDE_SHARED_PLAN_WORKERS, available)
     print(f'Glide shared queue: adaptive target {target} prepared states/batch; '
           f'{GLIDE_SHARED_BATCH_MULTIPLIER}x baseline {baseline}; '
           f'minimum {GLIDE_SHARED_MIN_COMPOUNDS} compounds/batch within each reference '
-          '(smaller references stay together); complete compound state sets stay together.', flush=True)
-    for job, ligands in entries:
+          f'(smaller references stay together); planning {len(entries)} references '
+          f'with {workers} local workers.', flush=True)
+
+    def plan(job, ligands):
         folder = job['group_dir']
         if load_record(folder):
             raise RuntimeError('Cannot convert an existing native Glide parent to shared tasks')
-        result = retry._helper(args, folder, dict(action='ordinary_plan', input=str(inputs[job['reference_id']].resolve()),
-             ligands=str(ligands.resolve()), ids=[r[0] for r in job['compounds']], batch_size=target,
-             min_compounds=GLIDE_SHARED_MIN_COMPOUNDS))
-        database.freeze_glide_shared_plan(args.db_path, iteration, job['reference_id'], result['source'],
-                                          result['tasks'], result['missing'])
+        request = dict(action='ordinary_plan', input=str(inputs[job['reference_id']].resolve()),
+                       ligands=str(ligands.resolve()), ids=[r[0] for r in job['compounds']],
+                       batch_size=target, min_compounds=GLIDE_SHARED_MIN_COMPOUNDS)
+        return retry._helper(args, folder, request)
+
+    entries_iter = iter(entries)
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='glide-plan') as pool:
+        def dispatch(entry):
+            job, ligands = entry
+            return job['reference_id'], pool.submit(copy_context().run, plan, job, ligands)
+
+        pending = deque(dispatch(next(entries_iter)) for _ in range(workers))
+        # Publish in the same reference order so task IDs and admission priority
+        # do not depend on the order in which local processes finish.
+        while pending:
+            reference_id, future = pending.popleft()
+            result = future.result()
+            database.freeze_glide_shared_plan(args.db_path, iteration, reference_id, result['source'],
+                                              result['tasks'], result['missing'])
+            entry = next(entries_iter, None)
+            if entry is not None:
+                pending.append(dispatch(entry))
+    print(f'Glide timing: plan {len(entries)} references with {workers} local workers='
+          f'{time.monotonic()-started:.2f}s.', flush=True)
 
 
 def attempt_directory(root, task):

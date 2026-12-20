@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import subprocess
 import time
 import threading
@@ -38,6 +39,41 @@ def test_whole_compound_states_are_kept_together_and_plan_is_immutable(project):
     with pytest.raises(ValueError,match='SP protocol'):
         native.ordinary_plan(dict(input=str(inp),ligands=str(group/'ligprep_group.maegz'),
                                   ids=[1,2,3],batch_size=2),structures())
+
+
+def test_reference_planning_runs_concurrently_and_freezes_in_reference_order(tmp_path, monkeypatch):
+    args = SimpleNamespace(db_path=tmp_path/'project.sqlite')
+    entries, inputs = [], {}
+    for ref in (20, 10):
+        folder = tmp_path/f'ref_{ref}'
+        folder.mkdir()
+        inputs[ref] = folder/'glide.in'
+        entries.append((dict(reference_id=ref, group_dir=folder, compounds=[(ref,)]),
+                        folder/'ligprep_group.maegz'))
+    second_ready = threading.Event()
+    completed, frozen = [], []
+    owner = threading.get_ident()
+
+    def plan(args, folder, request):
+        ref = request['ids'][0]
+        if ref == 20:
+            assert second_ready.wait(timeout=3)
+        completed.append(ref)
+        if ref == 10:
+            second_ready.set()
+        return dict(source=f'shared:{ref}', tasks={}, missing=[])
+
+    def freeze(path, iteration, ref, source, tasks, missing):
+        assert threading.get_ident() == owner
+        frozen.append((ref, source))
+
+    monkeypatch.setattr(shared.os, 'sched_getaffinity', lambda _: {0, 1}, raising=False)
+    monkeypatch.setattr(shared.retry, '_helper', plan)
+    monkeypatch.setattr(database, 'glide_observed_batch_size', lambda *args: 50)
+    monkeypatch.setattr(database, 'freeze_glide_shared_plan', freeze)
+    shared.enroll(args, 1, entries, inputs, 50)
+    assert completed == [10, 20]
+    assert frozen == [(20, 'shared:20'), (10, 'shared:10')]
 
 
 @pytest.fixture

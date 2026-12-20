@@ -20,6 +20,7 @@ schrodinger = "/share/opt/schrodinger/2026-1"
 # 환경변수 SCHRODINGER_LICENSE_SERVERS → SCHROD_LICENSE → 이 설정 순으로 사용합니다.
 schrodinger-license-servers = "virusgpu1:53000;atlas:53000"
 use-slurm = true                   # LigPrep/Glide: slurm-cpu; Amber: Slurm CPU array
+second-server = "primer:192:/home1/prime_share"
 host = "t41-cpu:128"               # 필수 공통 키; 위 Slurm 경로가 우선 적용됨
 # use-slurm은 CReM 실행 위치나 MD의 호스트 설정을 바꾸지 않습니다.
 # tail-timeout = 300               # 기본값(초); native job을 취소하는 제한이 아님

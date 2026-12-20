@@ -1,5 +1,22 @@
 # Graft Development Handoff
 
+## Parallel Glide reference planning on the coordinator
+
+**Observed evidence:** during EGFR iteration 3, the Glide worker waited on one
+local native planning helper at a time for 561 reference groups. A read-only
+SQLite snapshot showed 490 planned references and 572 pending tasks before
+native submission. An isolated replay of 20 reference inputs on t41 produced
+identical plans in 9.74 seconds with one worker, 2.43 seconds with four workers
+and 1.48 seconds with eight workers. This measures planning on the sampled
+inputs; end-to-end docking throughput was not measured.
+
+**Implementation:** run up to 16 independent local reference planning
+helpers, within the coordinator's CPU affinity. Freeze plans in the existing
+reference order from the stage worker, so native submission priority, task
+identities, packing rules and restart recovery are preserved. Report the
+planning worker count and elapsed time. Native docking remains on the
+configured endpoints under the existing admission limits.
+
 ## Extend optional second-server execution to LigPrep, CReM and Amber (2026-12-20)
 
 **Confirmed scope:** `second-server = "primer:192:/home1/prime_share"` adds
