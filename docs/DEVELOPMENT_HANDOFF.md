@@ -1,5 +1,32 @@
 # Graft Development Handoff
 
+## Multiple second-server endpoints
+
+**Confirmed requirement:** accept a semicolon-separated list of SSH endpoints
+in the existing `second-server` option. For example,
+`second-server = "primer:192:/home1/prime_share;primer1:192:/home1/prime1_share;"`.
+The trailing semicolon is optional. Each hostname must be distinct and each
+entry supplies its own CPU budget and absolute shared path on the coordinator.
+For an NFS mount, use its export path on the SSH endpoint. Shared-file
+preflight verifies the same data even when the mount and export paths differ
+as on `primer1`.
+
+**Implementation:** fresh integrated CReM iterations use a separate
+SSH calculator pool and loopback tunnel for each configured endpoint. Fresh
+Slurm Amber work splits the frozen candidate selection across Slurm and the SSH
+workers. LigPrep splits original compounds by SSH CPU budget and merges only
+verified outputs. Glide admits constrained SP groups against independent SSH
+CPU budgets and publishes results as groups finish. It can add an endpoint to
+the saved shared queue while keeping existing attempt links and JobIds pinned.
+LigPrep and Glide submit new work to the configured SSH JobServers. Prime
+partitions its frozen selection by the effective SSH CPU budgets and processes
+one native batch at a time under the existing project and cross-project
+submission fences. The 192-slot ceiling and explicit smaller Prime CPU cap
+apply on each endpoint. The existing stage-specific executable and environment
+settings apply to every listed server. Saved native manifests retain their
+endpoints and scientific settings. These routes cover integrated CReM Generate
+and standalone Prime GBSA. REINVENT and MD-GBSA retain their own configuration.
+
 ## Parallel Glide reference planning on the coordinator
 
 **Observed evidence:** during EGFR iteration 3, the Glide worker waited on one

@@ -113,11 +113,11 @@ def test_glide_build_preflight_parses_native_output(monkeypatch, remote_build):
     if remote_build.startswith('Script version'):
         assert local._glide_builds(transport) == (local_build, remote_build.strip())
     else:
-        with pytest.raises(RuntimeError, match='Cannot verify the Glide build'):
+        with pytest.raises(RuntimeError, match='Cannot verify the .*Glide build'):
             local._glide_builds(transport)
 
 
-def test_mixed_backend_checks_build_and_recovers_without_current_option(project, monkeypatch, tmp_path):
+def test_second_server_backend_checks_build_and_recovers_without_current_option(project, monkeypatch, tmp_path):
     args = project
     args.host = args.glide_host
     args.glide_local = False
@@ -126,24 +126,27 @@ def test_mixed_backend_checks_build_and_recovers_without_current_option(project,
     args.second_server = second_server_settings({
         'second-server': f'primer:192:{tmp_path/"share"}',
     })['second_server']
-    from graft import md_gbsa
-    def ssh(host, command, **kwargs):
-        from pathlib import Path
-        import shlex
-        pieces = shlex.split(command)
-        return Path(pieces[1]).read_text() if pieces[0] == 'cat' else pieces[1]
-    monkeypatch.setattr(md_gbsa, 'ssh', ssh)
-    monkeypatch.setattr(local, '_glide_builds', lambda transport: ('2026-1', '2026-4'))
+    from graft import second_server
+    def share(settings, stage):
+        assert settings['host'] == 'primer'
+        return tmp_path/'share'
+    monkeypatch.setattr(second_server, 'shared_directory', share)
+    monkeypatch.setattr(local, '_remote_glide_build', lambda transport: '2026-4')
     (tmp_path/'share').mkdir()
+    # A pre-existing Slurm directory keeps its files and receives a remote
+    # endpoint for new submissions.
+    directory = stage_directory(args.output, 1, 'glide')
+    directory.mkdir(parents=True)
+    (directory/'existing-input').touch()
     local.configure_mixed_backend(args, 1)
     saved = args.glide_mixed_backend
-    assert saved['builds'] == ['2026-1', '2026-4']
+    assert saved['builds'] == ['2026-4']
     assert not saved['transport']['forward_project_licenses']
     assert args.use_slurm and args.schrodinger == tmp_path/'suite'
-    assert saved['cpus'] == 192 and saved['primary'] == 'slurm-cpu:4'
-    assert not stage_directory(args.output, 1, 'glide').is_symlink()
+    assert saved['cpus'] == 192 and saved['primary'] == ''
+    assert args.glide_second_only and (directory/'existing-input').is_file()
     args.second_server = None
-    monkeypatch.setattr(local, '_glide_builds', lambda transport: ('build', 'changed'))
+    monkeypatch.setattr(local, '_remote_glide_build', lambda transport: 'changed')
     local.configure_mixed_backend(args, 1)
     assert args.glide_mixed_backend == saved
     assert args.glide_mixed_admission_blocked
@@ -462,3 +465,72 @@ def test_supervisor_reenters_glide_for_pending_cleanup_before_later_stage(comple
     # Downloaded native identities alone must not hide pending shared cleanup.
     stages = [('generate', 'generation'), ('glide', 'glide-worker'), ('prime_gbsa', 'prime-worker')]
     assert driver.resume_iteration_stages(args, 1, stages) == stages[1:]
+
+
+def test_second_server_list_accepts_four_hosts_and_rejects_duplicates():
+    cfg = {'second-server': 'primer:192:/share;primer1:8:/share1;primer2:4:/share2;primer3:2:/share3;'}
+    servers = second_server_settings(cfg)['second_servers']
+    assert [server['host'] for server in servers] == ['primer', 'primer1', 'primer2', 'primer3']
+    assert [server['cpus'] for server in servers] == [192, 8, 4, 2]
+    assert [server['directory'] for server in servers] == ['/share', '/share1', '/share2', '/share3']
+    with pytest.raises(ValueError, match='Duplicate second-server host'):
+        second_server_settings({'second-server': cfg['second-server'] + 'primer:1:/other'})
+
+
+def test_ssh_commands_map_only_paths_inside_the_pinned_share(tmp_path):
+    import shlex
+    local_root = tmp_path/'mount'
+    remote_root = Path('/home1/prime_share')
+    folder = local_root/'run'
+    settings = dict(host='primer1', remote_suite='/suite', shared_root=str(local_root),
+                    remote_root=str(remote_root), forward_project_licenses=False)
+    args = ['-ismi', folder/'input.smi', '-omae', folder/'result.maegz', '-HOST', 'localhost:16']
+    ligprep = shlex.split(local.remote_command(settings, 'ligprep', args, folder)[-1])
+    assert str(remote_root/'run') in ligprep
+    assert str(remote_root/'run/input.smi') in ligprep
+    assert str(remote_root/'run/result.maegz') in ligprep
+    glide = shlex.split(local.remote_command(settings, 'glide', [folder/'glide.in'], folder)[-1])
+    assert str(remote_root/'run/glide.in') in glide
+    download = shlex.split(local.remote_command(settings, 'jsc', ['download', '--cwd', 'job'], folder)[-1])
+    assert str(remote_root/'run') in download
+
+
+def test_glide_adds_configured_servers_to_an_existing_marker(project, monkeypatch, tmp_path):
+    from graft import second_server
+
+    def share(server, stage):
+        root = tmp_path/server['host']
+        root.mkdir()
+        return root
+
+    monkeypatch.setattr(second_server, 'shared_directory', share)
+    monkeypatch.setattr(second_server, 'remote_path', lambda path: path)
+    monkeypatch.setattr(local, '_remote_glide_build', lambda transport: '2026-4')
+    project.second_server = dict(host='primer', directory='/share', cpus=4)
+    local.configure_mixed_backend(project, 1)
+    original = project.glide_mixed_backend['suite']
+    project.second_servers = [project.second_server, dict(host='primer1', directory='/share1', cpus=3),
+                              dict(host='primer2', directory='/share2', cpus=2),
+                              dict(host='primer3', directory='/share3', cpus=1)]
+    local.configure_mixed_backend(project, 1)
+    assert project.glide_mixed_backend['suite'] == original
+    assert [endpoint['transport']['host'] for endpoint in project.glide_mixed_backend['additional']] == [
+        'primer1', 'primer2', 'primer3']
+    project.second_servers = []
+    project.second_server = None
+    local.configure_mixed_backend(project, 1)
+    assert len(project.glide_mixed_backend['additional']) == 3
+
+
+def test_nfs_export_path_uses_mount_source(monkeypatch, tmp_path):
+    from graft import second_server
+
+    mount = tmp_path/'prime1_share'
+    mount.mkdir()
+    def find_mount(cmd, **kwargs):
+        assert cmd[3] == str(mount)
+        data = dict(target=str(mount), source='192.168.66.101:/home1/prime_share', fstype='nfs4')
+        return SimpleNamespace(returncode=0, stdout=json.dumps({'filesystems': [data]}))
+
+    monkeypatch.setattr(second_server.subprocess, 'run', find_mount)
+    assert second_server.remote_path(mount/'new-run') == Path('/home1/prime_share/new-run')

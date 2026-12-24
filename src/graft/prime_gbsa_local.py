@@ -23,9 +23,17 @@ def create_batch(args,directory,compound_ids):
     flex=prime_gbsa_flexdist({'prime-gbsa-flexdist':getattr(args,'prime_gbsa_flexdist',0.)})
     if flex:prepare_complexes(args,directory,compound_ids)
     else:shutil.copy2(directory/'prime_gbsa_input.maegz',directory/'prime_gbsa.maegz')
-    root=str(Path(args.prime_gbsa_local_work_dir)/('graft-prime-'+uuid.uuid4().hex))
+    shared=Path(args.prime_gbsa_local_work_dir)/('graft-prime-'+uuid.uuid4().hex)
+    if getattr(args, 'prime_gbsa_second_servers', None):
+        from graft.second_server import remote_path
+        remote=remote_path(shared)
+    else:
+        remote=shared
+    root=str(remote)
     backend=dict(root=root,ssh_host=args.prime_gbsa_local_host,suite=args.prime_gbsa_local_schrodinger,
                  helper=root+'/prime_gbsa_local_native.py')
+    if remote != shared:
+        backend['shared_root']=str(shared)
     command=[backend['suite']+'/prime_mmgbsa','prime_gbsa.maegz','-JOBNAME','prime_gbsa',
         '-OVERWRITE','-report_prime_log','yes','-HOST','localhost:'+str(args.prime_gbsa_local_cpus),
         '-NJOBS',str(len(compound_ids))]
@@ -44,8 +52,13 @@ def create_batch(args,directory,compound_ids):
     return record
 
 
+def shared_root(record):
+    backend=record['backend']
+    return Path(backend.get('shared_root', backend['root']))
+
+
 def prepare(directory,record):
-    root=Path(record['backend']['root'])
+    root=shared_root(record)
     if not root.exists() and (record.get('prepared') or record.get('job_id') or record.get('launching')):
         raise RuntimeError('Saved Prime folder is missing; no recreation/resubmission')
     root.mkdir(parents=True,exist_ok=True)
@@ -68,14 +81,14 @@ def prepare(directory,record):
         if digest(source)!=record['owner']['input_sha256']:raise RuntimeError('Frozen local Prime input changed')
         atomic_copy(source,target)
     if digest(target)!=record['owner']['input_sha256']:raise RuntimeError('Shared Prime input changed')
-    response=md_gbsa.response(md_gbsa.remote_call(record['backend'],'check',str(root)))
+    response=md_gbsa.response(md_gbsa.remote_call(record['backend'],'check',record['backend']['root']))
     if response.get('owner')!=record['owner']:raise RuntimeError('Prime cannot see the same shared Prime input')
     record['prepared']=True
     save(prime.job_file(directory),record)
 
 
 def collect(directory,record):
-    root=Path(record['backend']['root'])
+    root=shared_root(record)
     destination=Path(directory)
     for path in (root/'prime').iterdir():
         if path.is_file() and (path.suffix=='.log' or path.name=='prime.job.json' or path.name=='prime_gbsa-out.maegz'):
@@ -92,7 +105,7 @@ def stream(directory,args,record,state):
         parent=record['job_id']
         if any(not re.fullmatch(r'[A-Za-z0-9_.-]+',value) or value in ('.','..') for value in (identity,parent)):
             raise RuntimeError('Invalid Prime child output identity')
-        source=Path(record['backend']['root'])/'subjobs'/identity/'result.maegz'
+        source=shared_root(record)/'subjobs'/identity/'result.maegz'
         if digest(source)!=child['sha256']:raise RuntimeError('Prime child output checksum differs')
         folder=Path(directory)/'subjobs'/parent/identity
         atomic_copy(source,folder/'result.maegz')
@@ -108,12 +121,12 @@ def stream(directory,args,record,state):
 
 def cleanup(directory,record):
     from graft import schrodinger_guard as guard
-    root=Path(record['backend']['root'])
+    root=shared_root(record)
     tombstone=root.with_name(root.name+'.collected')
     receipt=Path(directory)/('adam-cleanup-'+root.name+'.json')
     if root.exists():
         if json.loads((root/'owner.json').read_text())!=record['owner']:raise RuntimeError('Foreign Prime cleanup')
-        state=md_gbsa.response(md_gbsa.remote_call(record['backend'],'verify',str(root)))
+        state=md_gbsa.response(md_gbsa.remote_call(record['backend'],'verify',record['backend']['root']))
         if state['output_sha256']!=digest(Path(directory)/'prime_gbsa-out.maegz'):
             raise RuntimeError('Collected Prime coordinates differ; shared work retained')
         save(receipt,dict(owner=record['owner'],native=state.get('native'),output_sha256=state['output_sha256']))
@@ -127,11 +140,17 @@ def cleanup(directory,record):
     guard.unregister_md_remote(record['backend'])
 
 
-def poll_batch(iteration,args,directory,record):
+def poll_batch(iteration,args,directory,record,*,publication_dir=None):
     from graft import _core as core, schrodinger_guard as guard
     from graft.prime_gbsa_batch import publish_coordinates
     directory=Path(directory)
-    root=Path(record['backend']['root'])
+    def publish():
+        if publication_dir is None:
+            publish_coordinates(args,directory,record['compound_ids'])
+        else:
+            publish_coordinates(args,publication_dir,record['compound_ids'],result_directory=directory)
+
+    root=shared_root(record)
     if record.get('collected') and (not root.exists() or root.with_name(root.name+'.collected').exists()):
         cleanup(directory,record)
         return retire(directory,record,0)
@@ -143,7 +162,7 @@ def poll_batch(iteration,args,directory,record):
     try:
         with guard.submission_guard(args.schrodinger,'prime_gbsa',md_controller=True):
             if record.get('recovery_token'):
-                md_gbsa.response(md_gbsa.remote_call(record['backend'],'retry',str(root),'--ids',record['recovery_token']))
+                md_gbsa.response(md_gbsa.remote_call(record['backend'],'retry',record['backend']['root'],'--ids',record['recovery_token']))
                 record.pop('recovery_token')
                 record.update(job_id=None,launching=False)
                 save(prime.job_file(directory),record)
@@ -159,7 +178,7 @@ def poll_batch(iteration,args,directory,record):
                     print(f'Iteration {iteration}: Prime waiting for other active Prime work: '
                           f'{names}; this batch has not been submitted.', flush=True)
                     return None
-            state=md_gbsa.response(md_gbsa.remote_call(record['backend'],'poll',str(root)))
+            state=md_gbsa.response(md_gbsa.remote_call(record['backend'],'poll',record['backend']['root']))
     except guard.SubmissionBlocked as exc:
         print(str(exc),flush=True)
         return None
@@ -171,7 +190,7 @@ def poll_batch(iteration,args,directory,record):
     stream(directory,args,record,state)
     if state['status']=='failed':
         collect(directory,record)
-        if record.get('imported_subjobs'):publish_coordinates(args,directory,record['compound_ids'])
+        if record.get('imported_subjobs'):publish()
         if license_unavailable(state.get('diagnostics','')) and record['attempt']<record['license_retries']:
             record.update(attempt=record['attempt']+1,retry_at=time.time()+record['license_retry_seconds'],
                           recovery_token=uuid.uuid4().hex)
@@ -180,7 +199,7 @@ def poll_batch(iteration,args,directory,record):
         raise prime.PrimeReconciliationPending('Prime native batch failed; inputs, JobId and results retained')
     if state['status']!='done':
         reason = ': '+state['reason'] if state.get('reason') else ''
-        print(f'Iteration {iteration}: Prime {state["status"]}; '
+        print(f'Iteration {iteration}: Prime {state["status"]} on {record["backend"]["ssh_host"]}, '
               f'slots={record["owner"]["slots"]}{reason}.',flush=True)
         return None
     collect(directory,record)
@@ -192,7 +211,7 @@ def poll_batch(iteration,args,directory,record):
         raise prime.PrimeReconciliationPending('Missing Prime compound results without confirmed atomtyping failures')
     updated=core.finish_iteration_prime_gbsa(iteration,args,directory,record['compound_ids'])
     if failed:database.mark_prime_gbsa_atomtyping_failures(args.db_path,failed,str(prime.PrimeAtomTypingError(failed)))
-    publish_coordinates(args,directory,record['compound_ids'])
+    publish()
     scored=database.prime_gbsa_scored_ids(args.db_path,iteration)
     if set(record['compound_ids'])-set(scored)-set(failed):
         raise prime.PrimeReconciliationPending('Prime scores not fully committed; shared inputs retained')

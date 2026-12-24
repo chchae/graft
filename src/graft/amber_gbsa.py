@@ -382,7 +382,8 @@ def new_record(args, iteration, directory, ids):
         from graft import amber_slurm
         second = getattr(args, 'second_server', None)
         if second and len(ids) > 1:
-            return amber_slurm.mixed_record(args, iteration, directory, ids, second)
+            return amber_slurm.mixed_record(args, iteration, directory, ids,
+                                           getattr(args, 'second_servers', None) or [second])
         return amber_slurm.new_record(args, iteration, directory, ids)
     run_id = 'run-' + uuid.uuid4().hex
     record = {'run_id': run_id, 'compound_ids': ids, 'prepared': False,

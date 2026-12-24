@@ -68,7 +68,8 @@ def _run_stage(args, requested_iteration):
     if active is not None:
         rows = [row for row in rows if row[0] in active["compound_ids"]]
 
-    if active is None and getattr(args, 'use_slurm', False):
+    second = getattr(args, 'second_server', None)
+    if active is None and not second and getattr(args, 'use_slurm', False):
         from graft.schrodinger_guard import verify_submission_host, SubmissionBlocked
         try:
             verify_submission_host(args.schrodinger, getattr(args, 'ligprep_host', args.host))
@@ -94,9 +95,7 @@ def _run_stage(args, requested_iteration):
     else:
         work_started(f"Iteration {iteration}: polling saved LigPrep work.", level=2)
     ids = [r[0] for r in rows]
-    if (active and active.get('mode') == ligprep_mixed.MODE
-            or active is None and len(rows) > 1 and getattr(args, 'use_slurm', False)
-            and getattr(args, 'second_server', None)):
+    if (active and active.get('mode') == ligprep_mixed.MODE or active is None and second):
         active = active or ligprep_mixed.create(args, outdir, rows)
         if set(ids) != set(active['compound_ids']):
             raise RuntimeError('Saved mixed LigPrep claims differ from the stage claims')

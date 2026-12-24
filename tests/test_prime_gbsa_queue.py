@@ -114,6 +114,21 @@ def test_saved_child_command_is_used_exactly_even_when_queue_options_differ(tmp_
     assert prime.load_job(folder)['command'] == old_command
 
 
+def test_second_server_drains_legacy_queue_without_refilling(tmp_path, monkeypatch):
+    args, directory, record, launches, completed = fixture(tmp_path, monkeypatch)
+    q.poll_queue(1, args, directory, record)
+    args.second_server = {'host': 'primer', 'cpus': 10, 'directory': '/share'}
+    completed.add(1)
+    assert q.poll_queue(1, args, directory, prime.load_job(directory)) is None
+    assert launches == list(range(1, 8))
+    completed.update(range(2, 8))
+    assert q.poll_queue(1, args, directory, prime.load_job(directory)) == 6
+    assert launches == list(range(1, 8))
+    assert prime.load_job(directory) is None
+    assert database.prime_gbsa_scored_ids(args.db_path, 1) == list(range(1, 8))
+    assert 'CMPID_7' in (directory/'prime_gbsa_final.maegz').read_text()
+
+
 def test_optional_flexibility_applies_to_reference_queue(tmp_path, monkeypatch):
     args, root, record, launches, completed = fixture(tmp_path, monkeypatch, count=1, flexdist=6.0)
     with database.connect(args.db_path) as conn:

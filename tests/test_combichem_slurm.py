@@ -182,6 +182,37 @@ def test_node_pool_transport_preserves_pose_and_never_opens_sqlite(project,monke
     assert process.exitcode==0
 
 
+@pytest.mark.parametrize('address',[None,'192.0.2.21'])
+def test_slurm_connection_uses_numeric_address_and_recovers_legacy_endpoints(tmp_path,monkeypatch,address):
+    directory=tmp_path/'pools/cpu1';directory.mkdir(parents=True)
+    endpoint=dict(host='cpu1',job_id='42',port=12345)
+    if address is not None:endpoint['address']=address
+    slurm.atomic_save(directory/'endpoint.json',endpoint)
+    (directory/'token').write_text('test-token')
+    connection=Mock();connection.makefile.return_value.readline.return_value='{"ready": true}\n'
+    connect=Mock(return_value=connection);monkeypatch.setattr(socket,'create_connection',connect)
+    client=slurm.SlurmSearch('cpu1',{'slurm-runtime-dir':str(tmp_path),'slurm-job-id':'42'})
+    try:
+        client.start()
+        connect.assert_called_once_with((address or 'cpu1',12345),timeout=30)
+        connection.makefile.return_value.write.assert_any_call('test-token\n')
+    finally:client.close()
+
+
+@pytest.mark.parametrize('change',[
+    {'host':'cpu2'},{'job_id':'43'},{'address':'cpu1'},{'address':'999.1.1.1'}])
+def test_slurm_endpoint_mismatch_or_invalid_numeric_address_retains_claim(tmp_path,monkeypatch,change):
+    directory=tmp_path/'pools/cpu1';directory.mkdir(parents=True)
+    endpoint=dict(host='cpu1',job_id='42',port=12345,address='192.0.2.21')
+    endpoint.update(change)
+    slurm.atomic_save(directory/'endpoint.json',endpoint)
+    connect=Mock();monkeypatch.setattr(socket,'create_connection',connect)
+    client=slurm.SlurmSearch('cpu1',{'slurm-runtime-dir':str(tmp_path),'slurm-job-id':'42'})
+    with pytest.raises(slurm.RemoteCalculationError,match='claim retained'):
+        client.exchange({'kind':'crem_pool_chunk'})
+    connect.assert_not_called()
+
+
 def test_slurm_coordinator_relaunch_is_local_not_ssh(project,monkeypatch):
     _,cfg=project
     monkeypatch.delenv('GRAFT_COMBICHEM_COORDINATOR',raising=False)

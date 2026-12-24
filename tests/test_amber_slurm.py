@@ -666,3 +666,20 @@ def test_reference_timeout_recovery_preserves_existing_prime_and_fep(project, mo
             'fep_done', -20, -30, 'amber_gbsa')
     assert database.amber_completion_reason(project.db_path, 0, 10000) is None
     assert database.claim_prime_gbsa_candidates(project.db_path, 0, 50, 10000, 500) == [2, 3, 4]
+
+
+def test_amber_freezes_slurm_and_multiple_ssh_shards(project):
+    from graft import amber_gbsa
+    from graft.paths import stage_directory
+    directory = stage_directory(project.output, 1, 'amber_gbsa')
+    directory.mkdir(parents=True, exist_ok=True)
+    project.second_servers = [dict(host=f'primer{i}', cpus=192, directory=f'/share{i}') for i in range(3)]
+    project.second_server = project.second_servers[0]
+    project.amber_second_env = '/amber'
+    ids = list(range(1, 11))
+
+    record = amber_gbsa.new_record(project, 1, directory, ids)
+    assert [part['settings']['host'] for part in record['parts']] == ['slurm', 'primer0', 'primer1', 'primer2']
+    assert [cid for part in record['parts'] for cid in part['compound_ids']] == ids
+    assert all(part['compound_ids'] for part in record['parts'])
+    assert amber_gbsa.load_job(directory) == record

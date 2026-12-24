@@ -224,6 +224,8 @@ def prepare(request, structure):
             path = _shared_input(path, payload['files'][str(path)], Path(request['shared_inputs']))
         replacements[key] = str(path)
     for key, value in replacements.items():
+        if request.get('relative_paths'):
+            value = os.path.relpath(value, folder)
         text, count = re.subn(r'^\s*'+key+r'\s+[^\n]+$', lambda m: key+' '+value, text, flags=re.M)
         if count != 1:
             raise ValueError('Ambiguous license retry input path')

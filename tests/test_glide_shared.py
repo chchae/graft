@@ -196,6 +196,37 @@ def test_missing_second_server_attempt_link_cannot_switch_backends(shared_projec
         shared._attempt_suite(args, folder)
 
 
+def test_second_server_only_preserves_slurm_job_and_remotely_launches_pending_work(
+        shared_project, monkeypatch, tmp_path):
+    args, root, _, launches, _ = shared_project
+    args.use_slurm, args.glide_cpus = True, 1
+    shared.service_pass(args, 1, root, 'merge', lambda *a: None)
+    _, command, original = launches[0]
+    assert 'slurm-cpu:1' in command
+    saved = glide_recovery.load_record(original)
+    task_id = database.claim_glide_license_retry(args.db_path, 1, time.time(), max_running=3)
+    task = database.glide_license_retries(args.db_path, 1, task_id=task_id)[0]
+    prepared = shared.attempt_directory(root, task)
+    prepared.mkdir(parents=True)
+    (prepared/'glide.in').write_text('local preparation')
+    remote = tmp_path/'share'
+    args.glide_mixed_backend = dict(primary='slurm-cpu:10', suite=str(remote/'client'), cpus=2,
+                                   transport=dict(host='primer', shared_root=str(remote)))
+    args.glide_second_only = True
+    monkeypatch.setattr(shared, 'license_capacity', lambda *a: pytest.fail('queried Slurm licenses'))
+
+    shared.service_pass(args, 1, root, 'merge', lambda *a: None)
+
+    assert glide_recovery.load_record(original) == saved
+    assert len(launches) == 3
+    for _, command, attempt in launches[1:]:
+        assert command[0] == remote/'client/glide'
+        assert 'localhost:1' in command and '-QARGS' not in command
+        assert attempt.is_symlink()
+    archived = next(prepared.parent.glob(f'{prepared.name}.local-inputs-*'))
+    assert (archived/'glide.in').read_text() == 'local preparation'
+
+
 @pytest.mark.parametrize('mixed', [False, True])
 def test_slurm_glide_cap_counts_legacy_reservations_and_excludes_primer(
         shared_project, monkeypatch, tmp_path, mixed):
@@ -489,3 +520,35 @@ def test_native_batch_fence_cannot_escape_context_or_duplicate_identity(tmp_path
             launch('/suite',['/suite/glide','input.in'],folder)
     with pytest.raises(RuntimeError,match='Expired'):
         launch('/suite',['/suite/glide','input.in'],folder)
+
+
+def test_glide_fills_each_ssh_budget_and_rejects_repointed_attempt(shared_project, monkeypatch, tmp_path):
+    args, root, _, launches, _ = shared_project
+    endpoints = []
+    for hostname in ('primer', 'primer1', 'primer2'):
+        share = tmp_path/hostname
+        endpoints.append(dict(primary='', suite=str(share/'client'), cpus=1,
+                              transport=dict(host=hostname, shared_root=str(share),
+                                             remote_root=f'/exports/{hostname}')))
+    args.glide_mixed_backend = dict(endpoints[0], additional=endpoints[1:])
+    args.glide_second_only = True
+    monkeypatch.setattr(shared, 'license_capacity', lambda *a: pytest.fail('queried Slurm licenses'))
+
+    shared.service_pass(args, 1, root, 'merge', lambda *a: None)
+    assert [command[0] for _, command, _ in launches] == [Path(e['suite'])/'glide' for e in endpoints]
+    for (_, command, folder), endpoint in zip(launches, endpoints):
+        assert 'localhost:1' in command
+        assert shared._attempt_suite(args, folder) == Path(endpoint['suite'])
+        for name in ('GRIDFILE', 'REF_LIGAND_FILE', 'LIGANDFILE'):
+            value = Path(native.fields((folder/'glide.in').read_text())[name])
+            assert not value.is_absolute() and (folder/value).is_file()
+    shared.service_pass(args, 1, root, 'merge', lambda *a: None)
+    assert len(launches) == 3
+
+    folder = launches[1][2]
+    moved = shared._second_attempt(endpoints[0], folder)
+    moved.mkdir(parents=True)
+    folder.unlink()
+    folder.symlink_to(moved, target_is_directory=True)
+    with pytest.raises(RuntimeError, match='missing or changed'):
+        shared._attempt_suite(args, folder)

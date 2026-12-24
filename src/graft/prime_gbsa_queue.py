@@ -150,6 +150,7 @@ def poll_queue(iteration, args, directory, record):
     directory = Path(directory)
     if record.get('schrodinger') and record['schrodinger'] != str(args.schrodinger):
         raise RuntimeError('Saved Prime queue installation changed; recover with its original installation')
+    second_only = bool(getattr(args, 'second_server', None))
     # Pin the protocol for the entire queue, including not-yet-submitted members.
     # Missing metadata means the historical frozen-receptor protocol, never TOML.
     flexibility = prime_gbsa_flexdist({'prime-gbsa-flexdist': record.get('prime_gbsa_flexdist', 0.0)})
@@ -158,7 +159,7 @@ def poll_queue(iteration, args, directory, record):
         # Recover it rather than restarting the timer at this worker invocation.
         record['started_at'] = int(record['run_dir'].removeprefix('queue-')) / 1e9
         prime._save(directory, record)
-    if not record['prepared']:
+    if not record['prepared'] and not second_only:
         prepare_inputs(args, directory, record)
     updated = 0
     blocked = set()
@@ -192,11 +193,13 @@ def poll_queue(iteration, args, directory, record):
         try:
             ready = prime.submit_or_poll(command, folder, [cid],
                 wait_seconds=getattr(args, 'prime_gbsa_license_retry_seconds', 300),
-                retries=getattr(args, 'prime_gbsa_license_retries', 3))
+                retries=getattr(args, 'prime_gbsa_license_retries', 3),
+                allow_submission=not second_only)
             if not ready:
                 # A deferred license retry owns no external job/CPU slot.
                 saved = prime.load_job(folder)
-                if saved and not saved.get('job_id') and not saved.get('launching'):
+                if ((saved and not saved.get('job_id') and not saved.get('launching'))
+                        or (second_only and saved is None)):
                     record['entries'][key] = 'pending'
                     blocked.add(cid)
                     prime._save(directory, record)
@@ -230,13 +233,13 @@ def poll_queue(iteration, args, directory, record):
             prime._save(directory, record)
             print(f'Iteration {iteration}: CMPID_{cid} GBSA failed: {exc}', flush=True)
 
-    occupied = other_active_slots(args, directory)
+    occupied = 0 if second_only else other_active_slots(args, directory)
 
     submission_blocked = False
 
     def refill():
         nonlocal submission_blocked
-        if submission_blocked:
+        if submission_blocked or second_only:
             return
         if not any(state == 'pending' for state in record['entries'].values()):
             return
@@ -257,8 +260,11 @@ def poll_queue(iteration, args, directory, record):
 
     # Snapshot only existing active jobs. Import one result and refill its slot
     # before checking/importing other results, avoiding collection-induced idle time.
-    active_before_poll = [cid for cid in record['compound_ids']
-                          if record['entries'][str(cid)] == 'active']
+    active_before_poll = [
+        cid for cid in record['compound_ids']
+        if record['entries'][str(cid)] == 'active'
+        or second_only and prime.load_job(_folder(directory, record, cid)) is not None
+    ]
     for cid in active_before_poll:
         advance(cid)
         refill()
@@ -269,11 +275,20 @@ def poll_queue(iteration, args, directory, record):
     print(f'{iteration:<3d}: prime_gbsa running={running:<3d}, saved={saved:<3d}, '
           f'queue={active}, waiting={pending:<3d}, '
           f'limit={MAX_ACTIVE}, updated={updated}.', flush=True)
-    if active or pending:
+    if active or (pending and not second_only):
         return None
     # Keep the live manifest until coordinates publish successfully. On failure,
     # the next worker retries merging, without resubmitting scored compounds.
     merge_final_coordinates(args, directory, record)
+    if pending:
+        for cid in record['compound_ids']:
+            if record['entries'][str(cid)] == 'pending':
+                if not prime.retire_unsubmitted_for_second_server(_folder(directory, record, cid)):
+                    raise prime.PrimeReconciliationPending(
+                        f'CMPID_{cid}: saved Prime job still requires reconciliation')
+        print(f'Iteration {iteration}: {pending} unsubmitted Prime queue entries released for second-server execution.',
+              flush=True)
+        record['released_to_second_server'] = True
     record.setdefault('finished_at', time.time())
     prime._save(directory, record)
     prime.job_file(directory).replace(directory / f"{record['run_dir']}.completed.json")

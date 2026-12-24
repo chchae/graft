@@ -123,6 +123,9 @@ def _recover_prime_gbsa_work(
     submit_or_poll, job_file, persist_atomtyping_failures, _legacy,
 ):
     """Recover saved work using dependencies captured before loading its record."""
+    from graft.stages import prime_gbsa_shards
+    if active is not None and active.get('mode') == prime_gbsa_shards.MODE:
+        return prime_gbsa_shards.poll_batch(iteration, args, prime_gbsa_dir, active)
     if active is not None and active.get('mode')=='adam_prime_batch_v1':
         from graft.prime_gbsa_local import poll_batch
         return poll_batch(iteration,args,prime_gbsa_dir,active)
@@ -133,6 +136,7 @@ def _recover_prime_gbsa_work(
         from graft.prime_gbsa_batch import poll_batch
         return poll_batch(iteration, args, prime_gbsa_dir, active)
     if active is not None:
+        second_only = bool(getattr(args, 'second_server', None))
         from graft.prime_gbsa_streaming import collect_completed_subjobs
         from graft.schrodinger_guard import submission_guard
         if not submit_or_poll(active["command"], prime_gbsa_dir, active["compound_ids"],
@@ -140,7 +144,13 @@ def _recover_prime_gbsa_work(
                               retries=getattr(args, "prime_gbsa_license_retries", 3),
                               on_completed_subjobs=lambda record, jobs: collect_completed_subjobs(
                                   args, iteration, prime_gbsa_dir, record, jobs),
-                              submission_fence=lambda: submission_guard(args.schrodinger, "prime_gbsa")):
+                              submission_fence=lambda: submission_guard(args.schrodinger, "prime_gbsa"),
+                              allow_submission=not second_only):
+            if second_only:
+                from graft.prime_gbsa_async import retire_unsubmitted_for_second_server
+                if retire_unsubmitted_for_second_server(prime_gbsa_dir):
+                    print('Prime: unsubmitted legacy batch retired for second-server execution.', flush=True)
+                    return 0
             return None
         updated = _legacy.finish_iteration_prime_gbsa(iteration, args, prime_gbsa_dir, active["compound_ids"])
         persist_atomtyping_failures(prime_gbsa_dir, args.db_path)
@@ -232,7 +242,9 @@ def run_iteration_prime_gbsa(
         f"Docking top input   : {len(top_rows)}"
     )
 
-    if getattr(args,'prime_gbsa_local_compute',False):
+    if len(getattr(args, 'prime_gbsa_second_servers', ())) > 1 and len(top_rows) > 1:
+        from graft.stages.prime_gbsa_shards import create_batch, poll_batch
+    elif getattr(args,'prime_gbsa_local_compute',False):
         from graft.prime_gbsa_local import create_batch, poll_batch
     else:
         from graft.prime_gbsa_batch import create_batch, poll_batch

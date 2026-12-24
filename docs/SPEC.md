@@ -1,5 +1,53 @@
 # Graft specification
 
+## Multiple second-server endpoints
+
+**Confirmed requirement:** accept a semicolon-separated list of SSH endpoints
+in the existing `second-server` option. For example,
+`second-server = "primer:192:/home1/prime_share;primer1:192:/home1/prime1_share;"`.
+The trailing semicolon is optional. Each hostname must be distinct and each
+entry supplies its own CPU budget and absolute shared path on the coordinator.
+For an NFS mount, use its export path on the SSH endpoint. Shared-file
+preflight verifies the same data even when the mount and export paths differ
+as on `primer1`.
+
+**Implementation:** fresh integrated CReM iterations use a separate
+SSH calculator pool and loopback tunnel for each configured endpoint. Fresh
+Slurm Amber work splits the frozen candidate selection across Slurm and the SSH
+workers. LigPrep splits original compounds by SSH CPU budget and merges only
+verified outputs. Glide admits constrained SP groups against independent SSH
+CPU budgets and publishes results as groups finish. It can add an endpoint to
+the saved shared queue while keeping existing attempt links and JobIds pinned.
+LigPrep and Glide submit new work to the configured SSH JobServers. Prime
+partitions its frozen selection by the effective SSH CPU budgets and processes
+one native batch at a time under the existing project and cross-project
+submission fences. The 192-slot ceiling and explicit smaller Prime CPU cap
+apply on each endpoint. The existing stage-specific executable and environment
+settings apply to every listed server. Saved native manifests retain their
+endpoints and scientific settings. These routes cover integrated CReM Generate
+and standalone Prime GBSA. REINVENT and MD-GBSA retain their own configuration.
+
+## Second-server routing for LigPrep, Glide and Prime GBSA (2026-12-23)
+
+**Confirmed requirement:** when `second-server` is configured, submit new
+LigPrep, Glide and Prime GBSA calculations to that SSH server's native
+`localhost` JobServer. This replaces the earlier mixed Slurm admission policy
+for LigPrep and Glide. Integrated CReM and Amber retain their existing routing.
+Prime stage enablement remains controlled by `prime-gbsa`.
+
+Use the host, shared path and CPU budget from `second-server`. LigPrep and
+Glide use `glide-local-schrodinger`. Prime uses that suite by default and
+accepts an explicit `prime-gbsa-local-schrodinger` override. Its existing
+192-slot ceiling and any smaller `prime-gbsa-local-cpus` limit still apply.
+Keep Glide's shared queue, local planning, frozen inputs and immediate result
+publication. Reuse the shared-folder native Prime batch protocol.
+
+Recover active and uncertain launches through their saved endpoints and
+retain committed scores and coordinates. Unsubmitted Glide and LigPrep work
+uses the SSH endpoint. Drain saved Prime jobs, archive unsubmitted legacy
+requests, and let the existing ranking and claim transaction select remaining
+unscored work for the SSH batch. Keep the cross-project submission fence.
+
 ## Retain LigPrep JobId while completed output is unavailable (2026-12-21)
 
 **Observed evidence:** EGFR iteration 1's primer LigPrep shard reported native

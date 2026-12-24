@@ -1,5 +1,5 @@
 """Stage-owned, pure CReM calculator pool on the configured second server."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
 import io
@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from graft.second_server import shared_directory, ssh_command
+from graft.second_server import remote_path, shared_directory, ssh_command
 
 DEFAULT_PYTHON = '/home1/conda/envs/graft/bin/python'
 
@@ -28,13 +28,17 @@ def configure(args, folder, saved):
         return json.loads(marker.read_text())
     second = getattr(args, 'second_server', None)
     if not saved and second:
-        settings = dict(second, python=getattr(args, 'generate_second_python', DEFAULT_PYTHON))
+        servers = getattr(args, 'second_servers', None) or [second]
+        settings = [dict(server, python=getattr(args, 'generate_second_python', DEFAULT_PYTHON))
+                    for server in servers]
+        if len(settings) == 1:
+            settings = settings[0]
         atomic_save(marker, settings)
         return settings
     return None
 
 
-def stage_inputs(cfg, root):
+def stage_inputs(cfg, root, remote):
     from graft.stages.combichem_3d import file_sha256
     paths = {}
     for key in ('receptor', 'reference-smiles', 'excluded-smiles-path'):
@@ -43,7 +47,7 @@ def stage_inputs(cfg, root):
         shutil.copyfile(source, destination)
         if file_sha256(source) != file_sha256(destination):
             raise RuntimeError(f'CReM input changed while staging {source}')
-        paths[key] = str(destination)
+        paths[key] = str(remote/destination.name)
     library = Path(cfg['crem-db'])
     wal = library.with_name(library.name+'-wal')
     if wal.exists() and wal.stat().st_size:
@@ -53,27 +57,34 @@ def stage_inputs(cfg, root):
 
 @contextmanager
 def calculators(cfg, second):
-    if not second:
+    servers = [second] if isinstance(second, dict) else second or []
+    with ExitStack() as stack:
+        for index, server in enumerate(servers, start=1):
+            host = '127.0.0.1' if index == 1 else f'graft-ssh-pool-{index}'
+            stack.enter_context(_calculator_pool(cfg, server, host))
         yield
-        return
+
+
+@contextmanager
+def _calculator_pool(cfg, second, host):
     from graft.stages.combichem_slurm import atomic_save
     root = shared_directory(second, 'generate')
+    remote = remote_path(root)
     src = Path(__file__).resolve().parents[2]
     shutil.copytree(src/'graft', root/'graft',
                     ignore=shutil.ignore_patterns('__pycache__', '.DS_Store', '*.pyc'))
-    host = '127.0.0.1'
     allocation = cfg['slurm-allocated-hosts']
     if host in allocation:
         raise RuntimeError('Slurm node name conflicts with the CReM second-server pool')
     slot = root/host
     slot.mkdir(mode=0o700)
     (slot/'token').write_text(os.urandom(32).hex())
-    request = dict(stage_inputs(cfg, root), host=host, slots=second['cpus'],
+    request = dict(stage_inputs(cfg, root, remote), host=host, slots=second['cpus'],
                    job_id=cfg['slurm-job-id'], versions=cfg['runtime-versions'])
     atomic_save(root/'request.json', request)
-    command = ('cd '+shlex.quote(str(root))+' && export PYTHONPATH='+shlex.quote(str(root))+
+    command = ('cd '+shlex.quote(str(remote))+' && export PYTHONPATH='+shlex.quote(str(remote))+
                ' OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 && exec '+
-               shlex.join([second['python'], '-u', '-m', 'graft.stages.crem_second_server', str(root)]))
+               shlex.join([second['python'], '-u', '-m', 'graft.stages.crem_second_server', str(remote)]))
     with tempfile.TemporaryDirectory(prefix='graft-ssh-', dir='/tmp') as control_dir, (root/'launcher.log').open('w') as log:
         control = str(Path(control_dir)/'socket')
         ssh = ssh_command(second['host'], command)
@@ -86,7 +97,8 @@ def calculators(cfg, second):
             if not ready or process.stdout.readline().strip() != b'ready':
                 raise RuntimeError(f'CReM second-server pool failed to start; see {root}/launcher.log')
             endpoint = json.loads((slot/'endpoint.json').read_text())
-            if endpoint['job_id'] != request['job_id'] or endpoint['slots'] != second['cpus']:
+            if (endpoint['host'] != host or endpoint['job_id'] != request['job_id']
+                    or endpoint['slots'] != second['cpus']):
                 raise RuntimeError('Second-server calculator endpoint identity mismatch')
             # The compute port on primer is private. All local workers use a
             # loopback port on the coordinator carried by this SSH connection.

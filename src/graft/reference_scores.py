@@ -118,7 +118,10 @@ def verified_upstream_context(args, expected, rows):
                         record.get('prime_gbsa_flexdist',record.get('owner',{}).get('prime_gbsa_flexdist',0.0)))
                 if suite != expected['prime']['suite'] or flex != expected['prime']['flexdist']:
                     continue
-            covered.update(record.get('compound_ids',[]))
+            ids = record.get('compound_ids', [])
+            if stage == 'prime' and record.get('released_to_second_server'):
+                ids = [cid for cid in ids if record['entries'][str(cid)] == 'done']
+            covered.update(ids)
         if needed - covered:
             result[stage] = None  # Displayable energies, but no certified reuse context.
     return result

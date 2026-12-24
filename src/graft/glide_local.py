@@ -27,14 +27,26 @@ def backend_settings(suite):
 def remote_command(settings, program, arguments, cwd):
     from graft.config import schrodinger_license_servers
     arguments = [str(x) for x in arguments]
+    def remote(path):
+        local = Path(path).resolve()
+        shared = settings.get('shared_root')
+        if shared and local.is_relative_to(shared):
+            return str(Path(settings.get('remote_root', shared)) / local.relative_to(shared))
+        return str(local)
+
     if program == 'glide':
-        arguments[0] = str(Path(arguments[0]).resolve())
+        arguments[0] = remote(arguments[0])
+    elif program == 'ligprep':
+        for option in ('-ismi', '-omae'):
+            if option in arguments:
+                index = arguments.index(option) + 1
+                arguments[index] = remote(arguments[index])
     if program == 'jsc' and (not arguments or arguments[0] != 'download'):
         cwd = '/'
     servers = schrodinger_license_servers() if settings.get('forward_project_licenses', True) else None
     license_export = ' SCHRODINGER_LICENSE_SERVERS='+shlex.quote(servers) if servers is not None else ''
     command = ('export SCHRODINGER='+shlex.quote(settings['remote_suite'])+license_export+
-               '; cd '+shlex.quote(str(Path(cwd).resolve()))+' && exec '+
+               '; cd '+shlex.quote(remote(cwd))+' && exec '+
                shlex.join([settings['remote_suite']+'/'+program, *arguments]))
     return ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', settings['host'], command]
 
@@ -159,78 +171,91 @@ def configure_backend(args, iteration):
 
 
 def _glide_builds(transport):
-    from graft.md_gbsa import ssh
     local = subprocess.check_output([str(Path(transport['local_suite'])/'glide'), '-version'],
                                     text=True, timeout=30).strip()
+    if re.fullmatch(r'Script version [0-9]+, Schrodinger python version [0-9]+', local) is None:
+        raise RuntimeError('Cannot verify the Glide build on both servers')
+    return local, _remote_glide_build(transport)
+
+
+def _remote_glide_build(transport):
+    from graft.md_gbsa import ssh
     remote = ssh(transport['host'], shlex.join([transport['remote_suite']+'/glide', '-version']),
                  timeout=30).strip()
-    pattern = r'Script version [0-9]+, Schrodinger python version [0-9]+'
-    if any(re.fullmatch(pattern, value) is None for value in (local, remote)):
-        raise RuntimeError('Cannot verify the Glide build on both servers')
-    return local, remote
+    if re.fullmatch(r'Script version [0-9]+, Schrodinger python version [0-9]+', remote) is None:
+        raise RuntimeError('Cannot verify the second-server Glide build')
+    return remote
+
+
+def _new_mixed_backend(args, server):
+    from graft.second_server import remote_path, shared_directory
+    from graft.schrodinger_guard import verify_submission_host
+
+    transport = dict(host=server['host'], remote_suite=args.glide_local_schrodinger,
+                     local_suite=str(Path(args.schrodinger).resolve()), forward_project_licenses=False)
+    build = _remote_glide_build(transport)
+    root = shared_directory(server, 'glide-mixed')
+    transport.update(shared_root=str(root), remote_root=str(remote_path(root)))
+    suite = _client(root, transport)
+    verify_submission_host(suite, 'localhost')
+    print(f'Glide second-server build: {server["host"]}={build}.', flush=True)
+    return dict(suite=str(suite), transport=transport, cpus=server['cpus'], primary='', builds=[build])
 
 
 def configure_mixed_backend(args, iteration):
-    """Pin both native backends before a fresh shared-queue iteration."""
+    """Pin each SSH endpoint and keep routing older attempts by their saved links."""
     directory = stage_directory(args.output, iteration, 'glide')
     marker = directory/'mixed-glide-backend.json'
-    requested = getattr(args, 'second_server', None)
+    first = getattr(args, 'second_server', None)
+    requested = getattr(args, 'second_servers', None) or ([first] if first else [])
+    if (directory/'prime-backend.json').is_file():
+        return  # Recover the existing dedicated SSH Glide backend.
+    blocked = False
     if marker.is_file():
         settings = json.loads(marker.read_text())
-        transport = settings['transport']
-        if (backend_settings(settings['suite']) != transport
-                or str(Path(args.schrodinger).resolve()) != transport['local_suite']
-                or not Path(transport['shared_root']).is_dir()):
-            raise RuntimeError('Saved mixed Glide backend missing or changed; submissions retained')
-        try:
-            saved_builds = settings.get('builds') or [settings['build']] * 2
-            args.glide_mixed_admission_blocked = _glide_builds(transport) != tuple(saved_builds)
-        except (OSError, RuntimeError, subprocess.SubprocessError):
-            args.glide_mixed_admission_blocked = True
-    elif requested is None:
-        return
-    else:
-        from graft import database
-        if ((directory.exists() and any(directory.iterdir()))
-                or database.glide_shared_references(args.db_path, iteration)
-                or database.glide_license_retries(args.db_path, iteration, pending_only=False)):
-            print('Glide: retaining the existing iteration backend; second-server applies to a fresh iteration.',
-                  flush=True)
-            return
-        if not args.use_slurm or args.glide_local or not args.glide_shared_queue:
-            raise ValueError('Glide second-server requires the shared Slurm queue with glide-local disabled')
-        from graft.config import schrodinger_job_options
-        host = getattr(args, 'glide_host', args.host)
-        if any(entry.split(':', 1)[0] == 'localhost' for entry in host.split()):
-            raise ValueError('Glide second-server reserves localhost for the SSH backend')
-        # Freeze the effective native options rather than recomputing them after a restart.
-        primary = schrodinger_job_options(host, getattr(args, 'glide_cpus', None))[1]
-        transport = dict(host=requested['host'], remote_suite=args.glide_local_schrodinger,
-                         local_suite=str(Path(args.schrodinger).resolve()), forward_project_licenses=False)
-        local, remote = _glide_builds(transport)
-        root = Path(requested['directory']) / ('graft-glide-mixed-'+uuid.uuid4().hex)
-        root.mkdir(mode=0o700)
-        check = root/'shared-check'
-        token = uuid.uuid4().hex
-        check.write_text(token)
-        from graft.md_gbsa import ssh
-        if ssh(transport['host'], 'cat '+shlex.quote(str(check)), timeout=30).strip() != token:
-            raise RuntimeError('Glide second-server cannot read the same shared directory')
-        canonical = ssh(transport['host'], 'cd '+shlex.quote(str(root))+' && pwd -P', timeout=30).strip()
-        if canonical != str(root.resolve()):
-            raise RuntimeError('Glide second-server requires the same canonical shared path on both servers')
-        transport.update(shared_root=str(root.resolve()), remote_root=canonical)
-        suite = _client(root, transport)
-        from graft.schrodinger_guard import verify_submission_host
-        verify_submission_host(suite, 'localhost')
-        settings = dict(suite=str(suite), transport=transport, cpus=requested['cpus'],
-                        primary=primary, builds=[local, remote])
+        endpoints = [settings, *settings.get('additional', [])]
+        for endpoint in endpoints:
+            transport = endpoint['transport']
+            if (backend_settings(endpoint['suite']) != transport
+                    or str(Path(args.schrodinger).resolve()) != transport['local_suite']
+                    or not Path(transport['shared_root']).is_dir()):
+                raise RuntimeError('Saved mixed Glide backend missing or changed; submissions retained')
+            try:
+                builds = endpoint.get('builds') or [endpoint['build']] * 2
+                actual = ([_remote_glide_build(transport)] if requested or not endpoint['primary']
+                          else list(_glide_builds(transport)))
+                if actual != builds[-len(actual):]:
+                    blocked = True
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                blocked = True
+        saved_hosts = {endpoint['transport']['host'] for endpoint in endpoints}
+        pending = [server for server in requested if server['host'] not in saved_hosts]
+    elif requested:
+        if directory.is_symlink():
+            raise RuntimeError('Saved shared Glide directory missing its backend marker')
+        settings = _new_mixed_backend(args, requested[0])
         directory.mkdir(parents=True, exist_ok=True)
         save(marker, settings)
-        print(f'Glide mixed builds: Slurm={local}; {requested["host"]}={remote}.', flush=True)
-    register(settings['suite'])
+        pending = requested[1:]
+    else:
+        return
+
+    if not blocked and pending:
+        try:
+            for server in pending:
+                endpoint = _new_mixed_backend(args, server)
+                settings.setdefault('additional', []).append(endpoint)
+                save(marker, settings)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            blocked = True
+            print(f'Glide: new SSH endpoint preflight pending: {exc}', flush=True)
+    for endpoint in [settings, *settings.get('additional', [])]:
+        register(endpoint['suite'])
     args.glide_mixed_backend = settings
-    args.use_slurm = True
+    args.glide_second_only = bool(requested) or not settings['primary']
     args.glide_shared_queue = True
-    if getattr(args, 'glide_mixed_admission_blocked', False):
-        print('Glide: saved mixed builds could not be verified; collecting saved jobs only.', flush=True)
+    if not args.glide_second_only:
+        args.use_slurm = True  # Preserve command options for historical mixed queues.
+    args.glide_mixed_admission_blocked = blocked
+    if blocked:
+        print('Glide: mixed endpoints could not be verified; collecting saved jobs only.', flush=True)

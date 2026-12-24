@@ -98,15 +98,16 @@ def submission_fence(args, directory):
         yield
 
 
-def publish_coordinates(args, directory, compound_ids=()):
+def publish_coordinates(args, directory, compound_ids=(), *, result_directory=None):
     """Merge native results, retaining coordinates from earlier scored batches."""
     directory = Path(directory)
     # Previous final snapshots come first: existing scores and their structures
     # must retain priority over outputs from a subsequent partial-batch retry.
     sources = sorted(directory.glob('previous-*/prime_gbsa_final.maegz'))
     sources += sorted(directory.glob('previous-*/*-out.maegz'))
-    sources += sorted(directory.glob('subjobs/*/*/result.maegz'))
-    sources += sorted(directory.glob('*-out.maegz'))
+    results = Path(result_directory) if result_directory is not None else directory
+    sources += sorted(results.glob('subjobs/*/*/result.maegz'))
+    sources += sorted(results.glob('*-out.maegz'))
     final = directory / 'prime_gbsa_final.maegz'
     if final.exists():
         sources.insert(0, final)
@@ -205,12 +206,17 @@ def poll_batch(iteration, args, directory, record):
                       flush=True)
             publish_coordinates(args, directory, saved['compound_ids'])
 
+    second_only = bool(getattr(args, 'second_server', None))
     if not prime.submit_or_poll(
             record['command'], directory, record['compound_ids'],
             wait_seconds=getattr(args, 'prime_gbsa_license_retry_seconds', 300),
             retries=getattr(args, 'prime_gbsa_license_retries', 3),
             on_completed_subjobs=collect,
-            submission_fence=lambda: submission_fence(args, directory)):
+            submission_fence=lambda: submission_fence(args, directory),
+            allow_submission=not second_only):
+        if second_only and prime.retire_unsubmitted_for_second_server(directory):
+            print('Prime: unsubmitted batch retired for second-server execution.', flush=True)
+            return 0
         running, saved = database.prime_gbsa_progress_counts(args.db_path, iteration)
         print(f'{iteration:<3d}: prime_gbsa running={running:<3d}, saved={saved:<3d}, '
               'scheduler=Prime, limit=7.', flush=True)

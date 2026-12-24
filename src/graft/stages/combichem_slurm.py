@@ -1,6 +1,7 @@
 """Local SQLite coordination with Slurm-only pure calculation node pools."""
 from contextlib import contextmanager
 import hashlib
+from ipaddress import IPv4Address
 import json
 import os
 import re
@@ -214,7 +215,10 @@ class SlurmSearch(RemoteSearch):
         endpoint = json.loads((root/'endpoint.json').read_text())
         if endpoint['host']!=self.host or endpoint['job_id']!=self.cfg['slurm-job-id']:
             raise RemoteCalculationError('Slurm calculator endpoint belongs to another node/allocation')
-        self.connection = socket.create_connection((endpoint['host'],endpoint['port']), timeout=30)
+        # New pools advertise a numeric IPv4 address, avoiding coordinator DNS
+        # during high-fan-out connection startup. Retain old endpoint recovery.
+        address = str(IPv4Address(endpoint['address'])) if 'address' in endpoint else endpoint['host']
+        self.connection = socket.create_connection((address,endpoint['port']), timeout=30)
         self.connection.setsockopt(socket.SOL_SOCKET,socket.SO_KEEPALIVE,1)
         for option,value in (('TCP_KEEPIDLE',30),('TCP_KEEPINTVL',30),('TCP_KEEPCNT',3)):
             if hasattr(socket,option):

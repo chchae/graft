@@ -33,27 +33,30 @@ def new_record(args, iteration, directory, ids, *, persist=True):
     return record
 
 
-def mixed_record(args, iteration, directory, ids, second):
+def mixed_record(args, iteration, directory, ids, servers):
     from graft import amber_gbsa as amber
+    from graft.second_server import remote_path, weighted_shards
     from pathlib import PurePosixPath
-    # Match the proportion of work to the available cores, but give each route
-    # at least one original compound when there is enough work to split.
-    count = max(1, min(len(ids)-1, round(len(ids)*args.amber_cpus/(args.amber_cpus+second['cpus']))))
-    primary = new_record(args, iteration, directory, ids[:count], persist=False)
-    run_id = 'run-' + uuid.uuid4().hex
-    settings = dict(host=second['host'], remote_work_dir=second['directory'],
-                    remote_env=args.amber_second_env)
-    if args.amber_remote.get('ssh_config'):
-        settings['ssh_config'] = args.amber_remote['ssh_config']
+
+    routes = iter(weighted_shards(ids, [dict(cpus=args.amber_cpus), *servers]))
+    _, primary_ids = next(routes)
+    primary = new_record(args, iteration, directory, primary_ids, persist=False)
     identity = {key: primary[key] for key in ('iteration', 'db_path', 'charge_method', 'source_fingerprints')}
-    secondary = dict(identity, mode='ssh', run_id=run_id, compound_ids=ids[count:], prepared=False,
-                     cpus=second['cpus'], settings=settings,
-                     minimization_timeout_s=primary['minimization_timeout_s'],
-                     charge_timeout_s=primary['charge_timeout_s'],
-                     remote_dir=str(PurePosixPath(second['directory'])/run_id))
+    parts = [primary]
+    for second, part in routes:
+        run_id = 'run-' + uuid.uuid4().hex
+        work_dir = str(remote_path(second['directory']))
+        settings = dict(host=second['host'], remote_work_dir=work_dir, remote_env=args.amber_second_env)
+        if args.amber_remote.get('ssh_config'):
+            settings['ssh_config'] = args.amber_remote['ssh_config']
+        parts.append(dict(identity, mode='ssh', run_id=run_id, compound_ids=part, prepared=False,
+                          cpus=second['cpus'], settings=settings,
+                          minimization_timeout_s=primary['minimization_timeout_s'],
+                          charge_timeout_s=primary['charge_timeout_s'],
+                          remote_dir=str(PurePosixPath(work_dir)/run_id)))
     record = dict(identity, mode=MIXED, run_id='run-' + uuid.uuid4().hex,
                   settings=primary['settings'], cpus=primary['cpus'], compound_ids=ids,
-                  parts=[primary, secondary])
+                  parts=parts)
     amber.save(directory/'amber_job.json', record)
     return record
 

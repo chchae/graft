@@ -81,8 +81,9 @@ def recover_prime(args, iteration, directory):
                 raise RuntimeError('Prime launch has no durable JobId; no automatic reset')
             if record.get('mode')=='adam_prime_batch_v1':
                 from graft import md_gbsa
+                from graft.prime_gbsa_local import shared_root
                 backend=record['backend']
-                if not (Path(backend['root'])/'prime/prime.job.json').exists():
+                if not (shared_root(record)/'prime/prime.job.json').exists():
                     raise RuntimeError('Missing saved Prime native journal; reconcile before retry')
                 result=md_gbsa.response(md_gbsa.remote_call(backend,'poll',backend['root']))
                 if result.get('status') not in ('done','failed') or result.get('native',{}).get('job_id')!=record['job_id']:

@@ -141,7 +141,8 @@ def reconcile_saved_job(directory, db_path, iteration):
         raise PrimeReconciliationPending(
             f"Iteration {iteration}: saved Prime job mixes current and obsolete compound IDs; "
             "files retained for reconciliation.")
-    if record.get('mode')=='adam_prime_batch_v1':
+    from graft.stages.prime_gbsa_shards import MODE as SHARDED_MODE
+    if record.get('mode') in ('adam_prime_batch_v1', SHARDED_MODE):
         raise PrimeReconciliationPending('Saved Prime job has obsolete compound IDs; '
                                          'shared work retained for reconciliation')
     if record.get("mode") == "compound_queue_v1":
@@ -297,7 +298,7 @@ def _retire_failed_submission(directory, record):
 
 
 def submit_or_poll(command, directory, compound_ids, *, wait_seconds=300, retries=3,
-                   on_completed_subjobs=None, submission_fence=None):
+                   on_completed_subjobs=None, submission_fence=None, allow_submission=True):
     """Return True only after a terminal job's outputs have been downloaded."""
     directory = Path(directory)
     record = load_job(directory)
@@ -353,6 +354,11 @@ def submit_or_poll(command, directory, compound_ids, *, wait_seconds=300, retrie
             _retire_failed_submission(directory, record)
             raise RuntimeError('Prime license unavailable after partial batch completion; '
                                'only unscored compounds remain retryable.')
+        if not allow_submission:
+            # The native tree is terminal. Retain its JobId before moving
+            # further calculation to the new endpoint.
+            _archive_for_second_server(directory, record)
+            return False
         record["job_id"] = None
         record["retry_at"] = time.time() + wait_seconds
         record["launching"] = False
@@ -360,6 +366,8 @@ def submit_or_poll(command, directory, compound_ids, *, wait_seconds=300, retrie
     if record["launching"]:
         raise RuntimeError("Prime submission was interrupted before its JobId was saved; "
                            "reconcile prime_gbsa_job.json with JobServer before resubmitting.")
+    if not allow_submission:
+        return False
     if record["retry_at"] > time.time():
         return False
     if record["attempt"] > retries:
@@ -403,3 +411,25 @@ def submit_or_poll(command, directory, compound_ids, *, wait_seconds=300, retrie
             raise PrimeAtomTypingError(failed)
         raise subprocess.CalledProcessError(code, command, output=output)
     raise RuntimeError("Prime submission returned no JobId; reconcile prime_gbsa_job.json before resubmitting.")
+
+
+def retire_unsubmitted_for_second_server(directory):
+    """Archive an inactive intent after submit_or_poll has reconciled its JobId."""
+    record = load_job(directory)
+    if record is None:
+        return True
+    if record.get('job_id') or record.get('launching'):
+        return False
+    _archive_for_second_server(directory, record)
+    return True
+
+
+def _archive_for_second_server(directory, record):
+    from graft._job_record import save_job_record
+    archive = Path(directory) / f'prime-job-{time.time_ns()}.second-server.json'
+    if record.get('job_id'):
+        disposition = 'terminal_with_license_failure'
+    else:
+        disposition = 'unsubmitted'
+    save_job_record(archive, {'disposition': disposition, 'record': record})
+    job_file(directory).unlink()

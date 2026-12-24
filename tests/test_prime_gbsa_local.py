@@ -79,6 +79,24 @@ def test_local_prime_uses_one_sixteen_slot_batch_and_pins_defaults(project):
     assert record['backend']['ssh_host']=='primer'
 
 
+@pytest.mark.parametrize('limit, slots', [(None, 64), (32, 32)])
+def test_second_server_controls_new_prime_batch_endpoint(project, limit, slots):
+    args, directory, *_ = project
+    prime.job_file(directory).unlink()
+    config = {'second-server': 'worker:64:/shared/second', 'prime-gbsa-local-compute': False,
+              'prime-gbsa-local-host': 'old', 'prime-gbsa-local-work-dir': '/old',
+              'glide-local-schrodinger': '/worker/suite'}
+    if limit is not None:
+        config.update({'prime-gbsa-local-cpus': limit, 'prime-gbsa-local-schrodinger': '/worker/prime'})
+    vars(args).update(prime_gbsa_local_settings(config))
+    assert args.prime_gbsa_local_compute
+    saved = local.create_batch(args, directory, [1, 2])
+    assert saved['backend']['ssh_host'] == 'worker'
+    assert Path(saved['backend']['root']).parent == Path('/shared/second')
+    assert saved['backend']['suite'] == ('/worker/prime' if limit is not None else '/worker/suite')
+    assert f'localhost:{slots}' in saved['command']
+
+
 def test_local_prime_flexibility_keeps_sidechains_and_configured_distance(project,monkeypatch):
     args,directory,record,root,state=project
     prime.job_file(directory).unlink()
@@ -334,3 +352,64 @@ def test_local_prime_commits_first_child_before_later_child_collection_failure(p
     assert database.prime_gbsa_scored_ids(args.db_path,1) == [1]
     assert prime.load_job(directory)['imported_subjobs'] == [children[0]]
     assert root.exists()  # No premature cleanup or loss of the other child.
+
+
+def test_prime_shards_pin_three_hosts_and_resume_serial_native_batches(project, monkeypatch):
+    from graft.stages import prime_gbsa_shards as shards
+
+    args, directory, *_ = project
+    prime.job_file(directory).unlink()
+    vars(args).update(prime_gbsa_local_settings({
+        'second-server': 'primer:96:/share;primer1:64:/share1;primer2:300:/share2;',
+        'prime-gbsa-local-cpus': 128,
+    }))
+    # Fake the native structure writer. Native jobs are simulated separately
+    # so this test exercises real journals and the parent recovery path.
+    def split(command, cwd):
+        for part in json.loads(command[-1].read_text()):
+            Path(part['output']).write_text(str(part['ids']))
+
+    monkeypatch.setattr(_core, 'run_command', split)
+    record = shards.create_batch(args, directory, list(range(1, 10)))
+    args.prime_gbsa_second_servers = []
+    assert [part['owner']['slots'] for part in record['parts']] == [96, 64, 128]
+    assert [cid for part in record['parts'] for cid in part['ids']] == list(range(1, 10))
+    calls = []
+
+    def native(iteration, args, folder, saved, *, publication_dir):
+        assert publication_dir == directory
+        host = saved['backend']['ssh_host']
+        calls.append(host)
+        if calls.count(host) == 1:
+            saved.update(job_id=f'{host}-saved')
+            prime._save(folder, saved)
+            return None
+        assert saved['job_id'] == f'{host}-saved'
+        (folder/'prime_gbsa_top.tsv').write_text(host)
+        saved['collected'] = True
+        return local.retire(folder, saved, len(saved['compound_ids']))
+
+    monkeypatch.setattr(local, 'poll_batch', native)
+    for expected in [['primer'], ['primer', 'primer', 'primer1'],
+                     ['primer', 'primer', 'primer1', 'primer1', 'primer2']]:
+        assert shards.poll_batch(1, args, directory, prime.load_job(directory)) is None
+        assert calls == expected
+    assert shards.poll_batch(1, args, directory, prime.load_job(directory)) == len(record['parts'][-1]['ids'])
+    assert calls[-1] == 'primer2'
+    assert prime.load_job(directory) is None
+    assert (directory/'prime_gbsa_top.tsv').read_text() == 'primer2'
+
+
+def test_prime_records_distinct_remote_and_local_nfs_work_roots(project, monkeypatch):
+    from graft import second_server
+
+    args, directory, *_ = project
+    prime.job_file(directory).unlink()
+    mount = args.output/'prime1_share'
+    vars(args).update(prime_gbsa_local_settings({'second-server': f'primer1:192:{mount}'}))
+    monkeypatch.setattr(second_server, 'remote_path', lambda path: Path('/home1/prime_share')/path.name)
+    saved = local.create_batch(args, directory, [1, 2])
+    backend = saved['backend']
+    assert Path(backend['root']).parent == Path('/home1/prime_share')
+    assert local.shared_root(saved).parent == mount
+    assert backend['helper'].startswith(backend['root']+'/')

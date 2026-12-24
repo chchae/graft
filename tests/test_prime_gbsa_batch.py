@@ -61,6 +61,25 @@ def test_other_iteration_reserves_entire_budget_even_if_identity_uncertain(tmp_p
     assert prime.load_job(other)['launching']
 
 
+@pytest.mark.parametrize('submitted', [False, True])
+def test_second_server_retires_only_unsubmitted_legacy_batch(tmp_path, monkeypatch, submitted):
+    args, root, record = project(tmp_path, monkeypatch)
+    args.second_server = {'host': 'primer', 'cpus': 8, 'directory': '/share'}
+    monkeypatch.setattr(prime, '_run_attempt', lambda *a: pytest.fail('legacy launch'))
+    if submitted:
+        record['job_id'] = 'slurm-parent'
+        prime._save(root, record)
+        monkeypatch.setattr(batch, 'collect_completed_subjobs', lambda *a: None)
+        monkeypatch.setattr(prime, '_job_details', lambda *a: [dict(jobId='slurm-parent', status='RUNNING')])
+        assert batch.poll_batch(1, args, root, record) is None
+        assert prime.load_job(root) == record
+    else:
+        assert batch.poll_batch(1, args, root, record) == 0
+        assert prime.load_job(root) is None
+        assert json.loads(next(root.glob('*.second-server.json')).read_text()) == {
+            'disposition': 'unsubmitted', 'record': record}
+
+
 def test_new_iteration_does_not_block_refill_of_legacy_queue(tmp_path, monkeypatch):
     args, root, _ = project(tmp_path, monkeypatch)
     prime.job_file(root).unlink()

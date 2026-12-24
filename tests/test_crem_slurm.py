@@ -343,3 +343,30 @@ def test_native_allocation_smoke(pipeline_project,tmp_path):
     assert len(list(root.glob('run-*')))==1
     print('NATIVE_SLURM_SMOKE='+json.dumps(dict(receipt=receipt,population=saved['population_count'],
         session=str(sessions[0])),sort_keys=True))
+
+
+def test_crem_calculator_tunnels_have_distinct_pinned_identities(tmp_path, monkeypatch):
+    from graft.stages import crem_second_server
+
+    servers = [dict(host=host, cpus=3, directory='/share') for host in ('primer', 'primer1', 'primer2')]
+    args = SimpleNamespace(second_server=servers[0], second_servers=servers)
+    saved = crem_second_server.configure(args, tmp_path, saved=None)
+    args.second_server = None
+    args.second_servers = []
+    assert crem_second_server.configure(args, tmp_path, saved={'plan': {}}) == saved
+    cfg = {'slurm-allocated-hosts': {'slurm-node': 2}}
+    started = {}
+
+    @contextmanager
+    def calculator(config, server, host):
+        assert host not in started
+        started[host] = server['host']
+        try:
+            yield
+        finally:
+            del started[host]
+
+    monkeypatch.setattr(crem_second_server, '_calculator_pool', calculator)
+    with crem_second_server.calculators(cfg, saved):
+        assert list(started.values()) == ['primer', 'primer1', 'primer2']
+    assert not started

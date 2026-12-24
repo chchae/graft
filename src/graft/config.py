@@ -568,6 +568,18 @@ def prime_gbsa_local_settings(config: dict[str, Any]) -> dict[str, Any]:
         result['prime_gbsa_local_'+suffix.replace('-','_')] = _require_absolute_unix_path(
             config.get(key, default), key, 'an absolute path'
         )
+    servers = second_server_settings(config).get('second_servers', ())
+    if servers:
+        second = servers[0]
+        result.update(prime_gbsa_local_compute=True, prime_gbsa_local_host=second['host'],
+                      prime_gbsa_local_work_dir=second['directory'],
+                      prime_gbsa_local_cpus=min(config.get('prime-gbsa-local-cpus', 192), second['cpus']))
+        result['prime_gbsa_second_servers'] = [
+            dict(server, cpus=min(config.get('prime-gbsa-local-cpus', 192), server['cpus']))
+            for server in servers
+        ]
+        if 'prime-gbsa-local-schrodinger' not in config:
+            result['prime_gbsa_local_schrodinger'] = glide_local_settings(config)['glide_local_schrodinger']
     return result
 
 
@@ -777,14 +789,23 @@ def second_server_settings(config):
     value = config.get('second-server')
     if value is None:
         return {'second_server': None}
-    if not isinstance(value, str) or value.count(':') != 2:
-        raise ValueError('second-server must use host:cores:/shared/path')
-    host, cores, directory = value.split(':')
-    host = _require_ssh_host_entry(host, 'second-server host')
-    if not re.fullmatch(r'[1-9][0-9]*', cores):
-        raise ValueError('second-server cores must be a positive integer')
-    directory = _require_absolute_unix_path(directory, 'second-server path', 'an absolute shared path')
-    return {'second_server': dict(host=host, cpus=int(cores), directory=directory),
+    if not isinstance(value, str):
+        raise ValueError('second-server must use host:cores:/shared/path entries separated by semicolons')
+    servers = []
+    hosts = set()
+    for entry in value.strip().removesuffix(';').split(';'):
+        if entry.count(':') != 2:
+            raise ValueError('second-server must use host:cores:/shared/path entries separated by semicolons')
+        host, cores, directory = (field.strip() for field in entry.split(':'))
+        host = _require_ssh_host_entry(host, 'second-server host')
+        if host in hosts:
+            raise ValueError(f'Duplicate second-server host: {host}')
+        hosts.add(host)
+        if not re.fullmatch(r'[1-9][0-9]*', cores):
+            raise ValueError('second-server cores must be a positive integer')
+        directory = _require_absolute_unix_path(directory, 'second-server path', 'an absolute shared path')
+        servers.append(dict(host=host, cpus=int(cores), directory=directory))
+    return {'second_server': servers[0], 'second_servers': servers,
             'generate_second_python': _require_absolute_unix_path(
                 config.get('generate-second-python', '/home1/conda/envs/graft/bin/python'),
                 'generate-second-python', 'an absolute remote path')}
