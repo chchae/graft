@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import shlex
+import subprocess
 from types import SimpleNamespace
 import uuid
 
@@ -33,16 +34,47 @@ def new_record(args, iteration, directory, ids, *, persist=True):
     return record
 
 
+def partition_capacity(settings, configured):
+    """Measure usable partition capacity once, before freezing a new split."""
+    from graft import amber_gbsa as amber
+
+    command = shlex.join(['sinfo', '--partition='+settings['partition'], '--Node',
+                          '--noheader', '--responding', '--format=%N|%c|%T|%a'])
+    try:
+        response = amber.ssh(settings, command, capture_output=True, text=True, timeout=20)
+        nodes = {}
+        for line in response.stdout.splitlines():
+            host, cpus, state, availability = line.strip().split('|')
+            slots = int(cpus)
+            if not host or slots < 1:
+                raise ValueError('invalid Slurm node capacity')
+            # Busy nodes still contribute throughput once their allocations end.
+            # DRAIN, DOWN, and flagged nodes cannot admit new ordinary jobs.
+            if availability == 'up' and state in {'idle', 'mixed', 'allocated', 'completing'}:
+                nodes[host] = slots
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        print(f'Amber GBSA: Slurm capacity query failed ({type(exc).__name__}); '
+              f'using configured limit {configured}.', flush=True)
+        return configured
+    return min(configured, sum(nodes.values()))
+
+
 def mixed_record(args, iteration, directory, ids, servers):
     from graft import amber_gbsa as amber
     from graft.second_server import remote_path, weighted_shards
     from pathlib import PurePosixPath
 
-    routes = iter(weighted_shards(ids, [dict(cpus=args.amber_cpus), *servers]))
-    _, primary_ids = next(routes)
-    primary = new_record(args, iteration, directory, primary_ids, persist=False)
-    identity = {key: primary[key] for key in ('iteration', 'db_path', 'charge_method', 'source_fingerprints')}
-    parts = [primary]
+    template = new_record(args, iteration, directory, ids, persist=False)
+    capacity = partition_capacity(template['settings'], template['cpus'])
+    identity = {key: template[key] for key in ('iteration', 'db_path', 'charge_method', 'source_fingerprints')}
+    parts = []
+    slurm = [dict(cpus=capacity)] if capacity else []
+    routes = iter(weighted_shards(ids, [*slurm, *servers]))
+    if capacity:
+        _, primary_ids = next(routes)
+        parts.append(dict(template, compound_ids=primary_ids, cpus=capacity))
+    print(f'Amber GBSA: Slurm partition {template["settings"]["partition"]} '
+          f'usable CPU budget={capacity}, configured limit={template["cpus"]}.', flush=True)
     for second, part in routes:
         run_id = 'run-' + uuid.uuid4().hex
         work_dir = str(remote_path(second['directory']))
@@ -51,11 +83,11 @@ def mixed_record(args, iteration, directory, ids, servers):
             settings['ssh_config'] = args.amber_remote['ssh_config']
         parts.append(dict(identity, mode='ssh', run_id=run_id, compound_ids=part, prepared=False,
                           cpus=second['cpus'], settings=settings,
-                          minimization_timeout_s=primary['minimization_timeout_s'],
-                          charge_timeout_s=primary['charge_timeout_s'],
+                          minimization_timeout_s=template['minimization_timeout_s'],
+                          charge_timeout_s=template['charge_timeout_s'],
                           remote_dir=str(PurePosixPath(work_dir)/run_id)))
     record = dict(identity, mode=MIXED, run_id='run-' + uuid.uuid4().hex,
-                  settings=primary['settings'], cpus=primary['cpus'], compound_ids=ids,
+                  settings=template['settings'], cpus=template['cpus'], compound_ids=ids,
                   parts=parts)
     amber.save(directory/'amber_job.json', record)
     return record

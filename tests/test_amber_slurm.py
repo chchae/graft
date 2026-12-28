@@ -151,6 +151,7 @@ def test_array_record_preserves_task_order_and_cpu_limit(project, count, budget)
 
 
 def test_mixed_batch_pins_both_routes_and_recovers_after_option_removed(project, monkeypatch):
+    monkeypatch.setattr(slurm, 'partition_capacity', lambda settings, configured: configured)
     project.second_server = dict(host='primer', cpus=192, directory='/home1/prime_share')
     project.amber_second_env = '/home1/amber26/envs/AmberTools26'
     record = amber.new_record(project, 1, project.output, [1, 2, 3, 4])
@@ -668,7 +669,8 @@ def test_reference_timeout_recovery_preserves_existing_prime_and_fep(project, mo
     assert database.claim_prime_gbsa_candidates(project.db_path, 0, 50, 10000, 500) == [2, 3, 4]
 
 
-def test_amber_freezes_slurm_and_multiple_ssh_shards(project):
+def test_amber_freezes_slurm_and_multiple_ssh_shards(project, monkeypatch):
+    monkeypatch.setattr(slurm, 'partition_capacity', lambda settings, configured: configured)
     from graft import amber_gbsa
     from graft.paths import stage_directory
     directory = stage_directory(project.output, 1, 'amber_gbsa')
@@ -683,3 +685,46 @@ def test_amber_freezes_slurm_and_multiple_ssh_shards(project):
     assert [cid for part in record['parts'] for cid in part['compound_ids']] == ids
     assert all(part['compound_ids'] for part in record['parts'])
     assert amber_gbsa.load_job(directory) == record
+
+
+@pytest.mark.parametrize('output,limit,expected', [
+    ('cpu1|192|idle|up\ncpu2|192|drained|up\n', 384, 192),
+    ('cpu1|192|allocated|up\ncpu2|192|mixed|up\ncpu2|192|mixed|up\n', 256, 256),
+    ('cpu1|192|idle|down\ncpu2|192|draining|up\n', 384, 0),
+    ('', 384, 0),
+    ('unexpected scheduler output\n', 384, 384),
+    (None, 192, 192),
+])
+def test_query_slurm_capacity_uses_usable_nodes_and_configured_cap(project, monkeypatch, output, limit, expected):
+    def ssh(settings, command, **kwargs):
+        assert settings == project.amber_remote
+        assert '--partition=cpu' in command and '--responding' in command
+        if output is None:
+            raise subprocess.TimeoutExpired(command, 20)
+        return SimpleNamespace(stdout=output)
+
+    monkeypatch.setattr(amber, 'ssh', ssh)
+    assert slurm.partition_capacity(project.amber_remote, limit) == expected
+
+
+@pytest.mark.parametrize('capacity,expected', [(192, [333, 334, 333]), (0, [500, 500])])
+def test_amber_split_uses_live_slurm_capacity_once(project, monkeypatch, capacity, expected):
+    project.second_servers = [dict(host=host, cpus=192, directory=f'/share-{host}')
+                              for host in ('primer', 'primer1')]
+    project.second_server = project.second_servers[0]
+    project.amber_second_env = '/amber'
+    monkeypatch.setattr(slurm, 'partition_capacity', lambda settings, limit: capacity)
+    ids = list(range(1, 1001))
+    record = amber.new_record(project, 1, project.output, ids)
+    assert [len(part['compound_ids']) for part in record['parts']] == expected
+    assert [cid for part in record['parts'] for cid in part['compound_ids']] == ids
+    assert [part['cpus'] for part in record['parts']] == [192] * len(expected)
+    if capacity:
+        assert record['parts'][0]['mode'] == slurm.ARRAY
+        assert record['parts'][0]['cpus'] == capacity
+    else:
+        assert all(part['mode'] == 'ssh' for part in record['parts'])
+
+    monkeypatch.setattr(slurm, 'partition_capacity', lambda *a: pytest.fail('rebalanced saved work'))
+    monkeypatch.setattr(amber, 'poll', lambda *a: False)
+    assert slurm.poll(project, 1, project.output, amber.load_job(project.output)) is False

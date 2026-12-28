@@ -14,7 +14,13 @@ as on `primer1`.
 **Implementation:** fresh integrated CReM iterations use a separate
 SSH calculator pool and loopback tunnel for each configured endpoint. Fresh
 Slurm Amber work splits the frozen candidate selection across Slurm and the SSH
-workers. LigPrep splits original compounds by SSH CPU budget and merges only
+workers. For each new mixed Amber batch, query the configured Slurm partition
+and cap its share and array concurrency by usable responding-node CPUs and
+`amber-slurm-cpus`. Use total usable capacity even while eligible nodes are
+busy. If the partition reports no usable CPUs, assign the batch to the SSH
+workers. If the query fails, report the failure and use the configured cap.
+Freeze this split before submission and recover it without querying again.
+LigPrep splits original compounds by SSH CPU budget and merges only
 verified outputs. Glide admits constrained SP groups against independent SSH
 CPU budgets and publishes results as groups finish. It can add an endpoint to
 the saved shared queue while keeping existing attempt links and JobIds pinned.
