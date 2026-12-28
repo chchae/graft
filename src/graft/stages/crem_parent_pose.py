@@ -17,9 +17,12 @@ from graft.chemistry.combichem3d.logging_utils import logger
 
 
 def _mapping_protocol():
+    from graft._growth_source import compatible_output_digest
+
     chemistry = Path(__file__).resolve().parents[1] / 'chemistry/combichem3d'
     sources = [Path(__file__), *sorted(chemistry.glob('*.py'))]
-    return dict(rdkit=rdBase.rdkitVersion, sources={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sources})
+    digests = {p.name: compatible_output_digest(hashlib.sha256(p.read_bytes()).hexdigest()) for p in sources}
+    return dict(rdkit=rdBase.rdkitVersion, sources=digests)
 
 
 def _mapping_key(parent, pose, timeout, source_hash, score, protocol):

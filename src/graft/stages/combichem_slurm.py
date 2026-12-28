@@ -47,6 +47,7 @@ def control(cfg, action, value):
 
 def signature(cfg, flags):
     from graft.chemistry.combichem3d._sterics import identity
+    from graft._growth_source import compatible_output_digest
     sources = list(Path(__file__).resolve().parent.glob('combichem*.py'))
     sources += list(Path(__file__).resolve().parents[1].joinpath('chemistry/combichem3d').glob('*.py'))
     sources += [Path(__file__).resolve().parents[1]/name for name in ('config.py','database.py','amber_slurm_control.py')]
@@ -59,8 +60,10 @@ def signature(cfg, flags):
     inputs += [Path(cfg[key]) for key in ('parents','history','receptor','sidechain-library',
                'reference-smiles','reference-source-poses') if cfg.get(key)
                and not Path(cfg[key]).is_relative_to(Path(cfg['out-dir']))]
-    files = {str(path):hashlib.sha256(path.read_bytes()).hexdigest()
-             for path in sources+inputs if path.is_file()}
+    files = {str(path):compatible_output_digest(hashlib.sha256(path.read_bytes()).hexdigest())
+             for path in sources if path.is_file()}
+    files.update((str(path), hashlib.sha256(path.read_bytes()).hexdigest())
+                 for path in inputs if path.is_file())
     source_cfg = {k:v for k,v in cfg.items() if k not in ('slurm-runtime-dir','slurm-job-id','slurm-allocated-hosts','slurm-worker-index')}
     return hashlib.sha256(json.dumps(dict(cfg=source_cfg, flags=flags, files=files, sterics=identity()), sort_keys=True).encode()).hexdigest()
 

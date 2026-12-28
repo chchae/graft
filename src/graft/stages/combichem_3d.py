@@ -292,12 +292,14 @@ def prepare_project(cfg):
                                            movable_atoms='all_sidechains_outside_original_iteration0_core')
     frozen['result_buffer_implementation_sha256']=hashlib.sha256(Path(__file__).with_name('combichem_buffer.py').read_bytes()).hexdigest()
     scientific_source = Path(__file__).resolve().parents[1]/'chemistry/combichem3d'
-    frozen['implementation_sha256'] = {p.name:hashlib.sha256(p.read_bytes()).hexdigest()
+    from graft._growth_source import compatible_output_digest
+    frozen['implementation_sha256'] = {p.name:compatible_output_digest(hashlib.sha256(p.read_bytes()).hexdigest())
                                         for p in sorted(scientific_source.glob('*.py'))}
     for name in ('fingerprints.py', 'property_values.py'):
         path = scientific_source.parent/name
         frozen['implementation_sha256']['chemistry/'+name] = hashlib.sha256(path.read_bytes()).hexdigest()
-    frozen['implementation_sha256']['stages/combichem_3d.py'] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    frozen['implementation_sha256']['stages/combichem_3d.py'] = compatible_output_digest(
+        hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     frozen['implementation_sha256']['stages/combichem_product.py'] = hashlib.sha256(Path(__file__).with_name('combichem_product.py').read_bytes()).hexdigest()
     frozen['library_candidates'] = len(library)
     frozen['library_selection'] = dict(method=cfg['sidechain-selection'],seed=cfg['seed'],

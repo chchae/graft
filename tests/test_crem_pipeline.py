@@ -67,6 +67,14 @@ def test_single_expansion_exhaustion_before_target_and_idempotent_restart(projec
     args=project
     for name in ('run_libinvent_sampling','run_libinvent_elite_transfer_learning'):
         monkeypatch.setattr(_core,name,lambda **kw:pytest.fail('REINVENT must not run'))
+    writer = Chem.SDWriter
+
+    def reject_cycle_export(filename):
+        if Path(filename).name == 'cycle01.sdf':
+            pytest.fail('Integrated CReM must not open a cycle SDF writer')
+        return writer(filename)
+
+    monkeypatch.setattr(Chem, 'SDWriter', reject_cycle_export)
     generate._run_stage(args,1)
     saved=database.crem_generation(args.db_path,1)
     assert saved['state']==Growth.DONE and 0<saved['population_count']<args.target_count
@@ -74,9 +82,11 @@ def test_single_expansion_exhaustion_before_target_and_idempotent_restart(projec
     assert database.stage_completion_reason(args.db_path,1,'generate',args.target_count,2) is None
     assert database.uses_raw_generation(args.db_path,1)
     folder=Path(args.output)/'iter01/02-generate/crem'
+    assert (folder/'cycle01.smi').is_file()
+    assert not (folder/'cycle01.sdf').exists()
     assert not list(folder.glob('cycle02.*'))
-    poses=database.growth_rows(folder/'combichem3d.sqlite','combichem3d_pose')
-    assert {p['iteration'] for p in poses}=={0,1}
+    assert not (folder/'combichem3d.sqlite').exists()
+    assert not (folder/'combichem3d-cleanup.json').exists()
     with database.connect(args.db_path) as conn:
         rows=conn.execute('SELECT id,name,state FROM compound WHERE iteration=1').fetchall()
         assert all(name==f'CMPID_{cid}' and state==State.GENERATED for cid,name,state in rows)
@@ -127,19 +137,17 @@ def test_next_iteration_uses_md_ranked_elites_and_only_one_addition(project, mon
     assert [m.GetProp('_Name') for m in Chem.SDMolSupplier(str(elite_folder/'elites.sdf'))] == [
         f'CMPID_{cid}' for cid in expected]
     scratch=Path(args.output)/'iter02/02-generate/crem/combichem3d.sqlite'
-    poses=database.growth_rows(scratch,'combichem3d_pose')
-    assert {p['iteration'] for p in poses}<={1,2}
-    histories={p['id']:json.loads(p['history']) for p in poses}
-    for row in poses:
-        if row['generated']:
-            h=histories[row['id']];before=histories[row['parent_pose']]
-            assert h['core']==before['core']
-            assert sum(h['growth_counts'].values())==sum(before['growth_counts'].values())+1
+    assert not scratch.exists()
+    histories = {parent['compound_id']: parent['history'] for parent in saved['plan']['parents']}
     with database.connect(args.db_path) as conn:
         assert conn.execute('SELECT count(*)-count(DISTINCT smiles) FROM compound').fetchone()[0]==0
-        for parent, history in conn.execute('SELECT c.similar_to,p.history FROM compound c '
+        for parent, raw_history in conn.execute('SELECT c.similar_to,p.history FROM compound c '
                 'JOIN crem_compound_pose p ON p.compound_id=c.id WHERE c.iteration=2'):
-            assert parent in expected and parent==json.loads(history)['generation_parent_id']
+            history = json.loads(raw_history)
+            assert parent in expected and parent == history['generation_parent_id']
+            before = histories[parent]
+            assert history['core'] == before['core']
+            assert sum(history['growth_counts'].values()) == sum(before['growth_counts'].values()) + 1
     monkeypatch.setattr(_core,'get_reference_compounds',lambda *a:pytest.fail('iter0 fallback'))
     _core.assign_reference_compounds(2,args)
     assert set(database.crem_glide_references(args.db_path,2))==set(expected)
@@ -427,12 +435,74 @@ def test_import_failure_rolls_back_and_resumes_without_recalculating(project,mon
             generate._run_stage(args,1)
     assert database.iteration_compound_count(args.db_path,1)==0
     assert database.crem_pending_iteration(args.db_path)==1
+    scratch = args.output/'iter01/02-generate/crem/combichem3d.sqlite'
+    assert scratch.is_file()
     assert driver.choose_iteration(args)==1
     assert database.stage_completion_reason(args.db_path,1,'generate',args.target_count,2) is not None
     monkeypatch.setattr(crem_generate.growth,'search',lambda *a,**kw:pytest.fail('completed geometry recalculated'))
     generate._run_stage(args,1)
     assert database.crem_generation(args.db_path,1)['state']==Growth.DONE
     assert database.iteration_compound_count(args.db_path,1)>0
+    assert not scratch.exists()
+
+
+def test_committed_crem_cleanup_resumes_without_opening_a_new_run(project, monkeypatch):
+    original = database.import_crem_results
+
+    def interrupt_after_commit(*args):
+        assert original(*args) > 0
+        raise RuntimeError('interrupted after commit')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, 'import_crem_results', interrupt_after_commit)
+        with pytest.raises(RuntimeError, match='interrupted after commit'):
+            generate._run_stage(project, 1)
+
+    folder = project.output/'iter01/02-generate/crem'
+    scratch = folder/'combichem3d.sqlite'
+    assert scratch.is_file() and (folder/'combichem3d-cleanup.json').is_file()
+    saved = database.crem_generation(project.db_path, 1)
+    assert saved['state'] == Growth.DONE
+    monkeypatch.setattr(database, 'growth_initialize', lambda *a, **k: pytest.fail('reopened generation'))
+    original_work = scratch.with_suffix('.saved')
+    scratch.rename(original_work)
+    scratch.write_bytes(b'different work file')
+    generate._run_stage(project, 1)
+    assert scratch.read_bytes() == b'different work file'
+    scratch.unlink()
+    original_work.rename(scratch)
+    generate._run_stage(project, 1)
+    assert not scratch.exists()
+    assert database.crem_generation(project.db_path, 1) == saved
+
+    scratch.write_bytes(b'legacy work DB without a cleanup record')
+    generate._run_stage(project, 1)
+    assert scratch.read_bytes() == b'legacy work DB without a cleanup record'
+
+
+def test_crem_cleanup_defers_while_a_sqlite_reader_is_open(project, monkeypatch, capsys):
+    scratch = project.output/'iter01/02-generate/crem/combichem3d.sqlite'
+    original = database.import_crem_results
+    reader = None
+
+    def import_with_reader(*args):
+        nonlocal reader
+        count = original(*args)
+        reader = sqlite3.connect(f'{scratch.as_uri()}?mode=ro', uri=True)
+        reader.execute('BEGIN')
+        assert reader.execute('SELECT COUNT(*) FROM combichem3d_pose').fetchone()[0] > 0
+        return count
+
+    try:
+        monkeypatch.setattr(database, 'import_crem_results', import_with_reader)
+        generate._run_stage(project, 1)
+        assert scratch.is_file()
+        assert 'CReM work database cleanup deferred' in capsys.readouterr().out
+    finally:
+        if reader is not None:
+            reader.close()
+    generate._run_stage(project, 1)
+    assert not scratch.exists()
 
 
 def test_failed_worker_does_not_publish_completion(project,monkeypatch):

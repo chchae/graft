@@ -1,5 +1,34 @@
 # Graft specification
 
+## Skip the redundant integrated CReM cycle SDF
+
+Integrated CReM publishes the cycle SMILES list and imports the representative
+passing poses and their provenance directly from its work database into the
+project SQLite database. Skip the separate `cycleNN.sdf` export in this route.
+Keep the native input cache and frozen parent docking SDF used by Glide.
+Standalone Combichem keeps its cycle SDF export. The exact output-only change
+is compatible with saved scientific fingerprints, parent-mapping keys and
+Slurm launch signatures. The change applies when writing new cycle reports.
+
+## Retire the integrated CReM work database after import
+
+After integrated CReM calculators finish and native completion is verified,
+record the work database identity under its stage lock. Import the selected
+population and its pose provenance into the project SQLite database and commit
+the generation completion state. Retire only the iteration's
+`combichem3d.sqlite` after that commit. Let SQLite close and release its WAL
+sidecars before unlinking the database. An open SQLite reader or a mismatched
+file identity defers cleanup.
+
+A completed Generate retry can use its cleanup record to finish an interrupted
+retirement without opening a new growth run. An interrupted or failed import
+retains the work database for recovery. Keep the project database, Glide pose
+library, native journals and other iteration outputs. The work database's
+candidate pool, probe data and rejected attempts are discarded after import.
+This applies to integrated CReM and does not sweep previously completed runs
+without a cleanup record. Standalone Combichem retains its work database.
+The cleanup change accepts the previous frozen scientific fingerprint.
+
 ## Local CPU calculation and mixed Amber admission
 
 **Implementation:** use ordered, bounded local process batches for RDKit properties

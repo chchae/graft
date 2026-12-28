@@ -241,6 +241,7 @@ def test_integrated_slurm_two_iterations_preserve_parent_constraints_and_complet
     args=pipeline_project
     slurm_config(args,tmp_path)
     calls=[]
+    pool_stats = {}
     @contextmanager
     def allocated(cfg,flags):
         # Initialization/exclusion publication precedes native allocation;
@@ -261,6 +262,12 @@ def test_integrated_slurm_two_iterations_preserve_parent_constraints_and_complet
                 assert conn.execute('SELECT count(*) FROM compound WHERE iteration=?',
                                     (cfg['max-iteration'],)).fetchone()[0]==0
         calls.append(cfg['max-iteration'])
+        # Inspect the live scratch schema at the handoff boundary, before retirement.
+        growth_db = Path(cfg['out-dir'])/'combichem3d.sqlite'
+        with database.growth_connection(growth_db) as conn:
+            report = json.loads(conn.execute('SELECT report FROM combichem3d_crem_selection').fetchone()[0])
+            counts = conn.execute('SELECT SUM(accepted),SUM(reserved) FROM combichem3d_crem_parent').fetchone()
+        pool_stats[cfg['max-iteration']] = report['pool_count'], counts
     monkeypatch.setattr(slurm,'allocation',allocated)
     generate._run_stage(args,1)
     druglike._run_stage(args,1)
@@ -274,11 +281,10 @@ def test_integrated_slurm_two_iterations_preserve_parent_constraints_and_complet
     assert histories and all(h['constraint_reference']['compound_id'] in ids for h in histories)
     # The integrated policy is active through real node TCP calculations too.
     # 2D candidates have no 3D pose until a worker reserves a diverse batch.
-    growth_db=args.output/'iter02/02-generate/crem/combichem3d.sqlite'
-    with database.connect(growth_db) as conn:
-        report=json.loads(conn.execute('SELECT report FROM combichem3d_crem_selection').fetchone()[0])
-        assert report['pool_count']<=10*args.target_count
-        assert conn.execute('SELECT SUM(accepted),SUM(reserved) FROM combichem3d_crem_parent').fetchone()==(saved['population_count'],0)
+    pool_count, counts = pool_stats[2]
+    assert pool_count <= 10*args.target_count
+    assert counts == (saved['population_count'], 0)
+    assert not (args.output/'iter02/02-generate/crem/combichem3d.sqlite').exists()
     assert calls==[1,2]
     # Completed generation skips allocation and all fresh fingerprint checks.
     generate._run_stage(args,2)
@@ -291,6 +297,7 @@ def test_integrated_failure_retains_results_and_retries_without_duplicate_import
     args=pipeline_project
     slurm_config(args,tmp_path)
     passes=[]
+    recovered_rows = []
     @contextmanager
     def allocated(cfg,flags):
         index=len(passes)
@@ -308,6 +315,10 @@ def test_integrated_failure_retains_results_and_retries_without_duplicate_import
                 yield session
         if index==0 and fault=='native_failure':
             raise RuntimeError('Native allocation failed; results retained')
+        if index:
+            recovered_rows.extend(database.growth_rows(
+                Path(cfg['out-dir'])/'combichem3d.sqlite', 'combichem3d_attempt',
+            ))
     monkeypatch.setattr(slurm,'allocation',allocated)
     with pytest.raises(RuntimeError,match='incomplete|allocation failed'):
         generate._run_stage(args,1)
@@ -318,9 +329,10 @@ def test_integrated_failure_retains_results_and_retries_without_duplicate_import
     assert attempts>0
     generate._run_stage(args,1)
     assert database.crem_generation(args.db_path,1)['state']=='done'
-    rows=database.growth_rows(db,'combichem3d_attempt')
+    rows = recovered_rows
     assert len({(r['parent_pose'],r['ordinal']) for r in rows})==len(rows)
     assert len(rows)>=attempts
+    assert not db.exists()
     with database.connect(args.db_path) as conn:
         count=conn.execute('SELECT count(*) FROM compound WHERE iteration=1').fetchone()[0]
         assert count==database.crem_generation(args.db_path,1)['population_count']>0

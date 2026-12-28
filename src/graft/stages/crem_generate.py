@@ -2,6 +2,8 @@
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
+import stat
 from types import SimpleNamespace
 
 from rdkit import Chem
@@ -43,6 +45,8 @@ _PRE_SECOND_SERVER_SOURCE = 'b058998474bfa4511484cb944a88cf440f8138ebb4fd214f8e7
 
 
 def _fingerprint(cfg, parents, *, previous_source=False):
+    from graft._growth_source import compatible_output_digest
+
     operational = {'config-path','out-dir','history','reference-smiles','reference-source-db',
                    'max-seconds','processes','batch-size','result-buffer-size','result-buffer-seconds',
                    'grace-seconds','log-level','log-interval','log-structures'}
@@ -51,15 +55,18 @@ def _fingerprint(cfg, parents, *, previous_source=False):
     wal = Path(cfg['crem-db']+'-wal')
     frozen['crem-wal'] = growth.file_sha256(wal) if wal.exists() and wal.stat().st_size else None
     source = Path(growth.__file__).resolve().parents[1]/'chemistry/combichem3d'
-    frozen['implementation'] = {p.name:growth.file_sha256(p) for p in sorted(source.glob('*.py'))}
+    frozen['implementation'] = {p.name:compatible_output_digest(growth.file_sha256(p))
+                                for p in sorted(source.glob('*.py'))}
     for name in ('fingerprints.py', 'property_values.py'):
         frozen['implementation']['chemistry/'+name] = growth.file_sha256(source.parent/name)
     for filename in ('crem_generate.py','crem_parent_pose.py','crem_selection.py','combichem_3d.py','combichem_product.py','combichem_buffer.py'):
-        frozen['implementation'][filename] = growth.file_sha256(Path(__file__).with_name(filename))
+        frozen['implementation'][filename] = compatible_output_digest(
+            growth.file_sha256(Path(__file__).with_name(filename)))
     if cfg.get('execution-backend')=='slurm':
         for filename in ('combichem_slurm.py','combichem_slurm_control.py','combichem_slurm_pool.py',
                          'combichem_slurm_worker.py','combichem_compute.py','combichem_distributed.py'):
-            frozen['implementation'][filename] = growth.file_sha256(Path(__file__).with_name(filename))
+            frozen['implementation'][filename] = compatible_output_digest(
+                growth.file_sha256(Path(__file__).with_name(filename)))
         frozen['files']['remote-env-script'] = growth.file_sha256(cfg['remote-env-script'])
     if previous_source:
         frozen['implementation']['crem_generate.py'] = _PRE_SECOND_SERVER_SOURCE
@@ -106,6 +113,12 @@ def run_stage(args, requested_iteration):
         database.validate_generation_population(args.db_path, iteration, args.target_count)
         from graft.stages.crem_elites import export_elites
         export_elites(args.output, iteration, saved['plan'])
+        folder = stage_directory(args.output, iteration, 'reinvent')/'crem'
+        db = folder/'combichem3d.sqlite'
+        cleanup = folder/'combichem3d-cleanup.json'
+        if cleanup.is_file():
+            with database.stage_lock(db, 'combichem3d'):
+                _retire_growth_database(args, iteration, db, cleanup, saved['plan']['fingerprint'])
         print(f'Iteration {iteration}: retaining completed CReM population ({saved["population_count"]} compounds).')
         return
     if saved is None and database.iteration_has_compounds(args.db_path, iteration):
@@ -160,6 +173,7 @@ def run_stage(args, requested_iteration):
     export_elites(args.output, iteration, plan)
     _save_scaffold(args, iteration, cfg, parents)
     db = folder/'combichem3d.sqlite'
+    cleanup = folder/'combichem3d-cleanup.json'
     work_started(f'Iteration {iteration}: CReM single expansion from {len(parents)} parent(s); '
                  f'ranking={score_source}; target={args.target_count} novel compounds before drug likeness.')
     with database.stage_lock(db,'combichem3d'):
@@ -187,10 +201,44 @@ def run_stage(args, requested_iteration):
             if session is not None:
                 session.result=info
         # Native allocation success is required before project population import.
+        # Journal the exact source before import so a crash after commit can finish cleanup.
+        info_stat = db.stat()
+        atomic_save(cleanup, dict(fingerprint=fingerprint, device=info_stat.st_dev, inode=info_stat.st_ino))
         records = database.growth_pipeline_results(db, iteration)
-        count = database.import_crem_results(args.db_path, iteration, records, info['stop_reason'])
+        try:
+            count = database.import_crem_results(args.db_path, iteration, records, info['stop_reason'])
+        finally:
+            records.close()
+        _retire_growth_database(args, iteration, db, cleanup, fingerprint)
     print(f'Iteration {iteration}: CReM generation complete, {count}/{args.target_count} novel compounds; '
           f'reason={info["stop_reason"]}. Continuing with drug likeness.', flush=True)
+
+
+def _retire_growth_database(args, iteration, db, cleanup, fingerprint):
+    """Retire only the journaled work DB after project commit, under its stage lock."""
+    database.validate_generation_population(args.db_path, iteration, args.target_count)
+    sidecars = [db.with_name(db.name + suffix) for suffix in ('-wal', '-shm', '-journal')]
+    try:
+        expected = args.output.resolve() / db.relative_to(args.output)
+        if db.resolve() != expected or cleanup.is_symlink():
+            raise ValueError('CReM work directory or cleanup record is redirected')
+        recorded = json.loads(cleanup.read_text())
+        if db.exists():
+            source = db.stat()
+            if (not stat.S_ISREG(source.st_mode)
+                    or recorded != dict(fingerprint=fingerprint, device=source.st_dev, inode=source.st_ino)):
+                raise ValueError('CReM work database identity differs from its cleanup record')
+            # Let SQLite recover any old WAL and release its own files on close.
+            with database.growth_connection(db):
+                pass
+        if any(path.exists() or path.is_symlink() for path in sidecars):
+            raise ValueError('SQLite still holds CReM work database sidecars')
+        db.unlink(missing_ok=True)
+        cleanup.unlink()
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        print(f'Iteration {iteration}: CReM work database cleanup deferred: {exc}.', flush=True)
+        return
+    print(f'Iteration {iteration}: removed completed CReM work database {db}.', flush=True)
 
 
 def _save_scaffold(args, iteration, cfg, parents):

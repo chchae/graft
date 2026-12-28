@@ -64,8 +64,8 @@ def pose_molecule(row, display_name=None, crem_mode=False):
     return mol
 
 
-def export_cycle_results(db, output, iteration):
-    """Publish passing CReM identities and all their saved poses for one cycle."""
+def export_cycle_results(db, output, iteration, *, include_sdf=True):
+    """Publish passing CReM identities and optionally their saved poses."""
     root = Path(output)
     root.mkdir(parents=True,exist_ok=True)
     labels = passing_names(db,iteration)
@@ -75,11 +75,13 @@ def export_cycle_results(db, output, iteration):
         with (temporary/f'{stem}.smi').open('w') as stream:
             for row in database.growth_output_compounds(db,iteration):
                 stream.write(f"{row['smiles']}\t{labels[(iteration,row['compound_id'])]}\n")
-        with Chem.SDWriter(str(temporary/f'{stem}.sdf')) as writer:
-            for row in database.growth_cycle_output_poses(db,iteration):
-                writer.write(pose_molecule(row,labels[(iteration,row['compound_id'])],True))
-        for suffix in ('smi','sdf'):
-            os.replace(temporary/f'{stem}.{suffix}',root/f'{stem}.{suffix}')
+        if include_sdf:
+            with Chem.SDWriter(str(temporary/f'{stem}.sdf')) as writer:
+                for row in database.growth_cycle_output_poses(db,iteration):
+                    writer.write(pose_molecule(row,labels[(iteration,row['compound_id'])],True))
+        os.replace(temporary/f'{stem}.smi',root/f'{stem}.smi')
+        if include_sdf:
+            os.replace(temporary/f'{stem}.sdf',root/f'{stem}.sdf')
 
 
 def export_results(db, output, batch=256):
@@ -241,14 +243,18 @@ def log_iteration_results(db, cfg, iteration, source_iteration):
                         seen.add(row['compound_id']);previews.append(row)
                 after=chunk[-1]['pose_id']
     os.replace(temporary,destination)
+    integrated = cfg.get('pipeline-generation', False)
     if cfg.get('generation-backend')=='crem' and iteration > 0:
-        export_cycle_results(db,cfg['out-dir'],iteration)
+        export_cycle_results(db,cfg['out-dir'],iteration,include_sdf=not integrated)
     statuses=counts['statuses']
     logger.info('iteration %s result: frames=%s attempted=%s passed_unique=%s passed_poses=%s CLASH_REJECT=%s UNRESOLVED=%s partial=%s',
                 iteration,counts['frames'],counts['attempted'],counts['passed_unique'],counts['passed_poses'],
                 statuses.get('CLASH_REJECT',0),statuses.get('UNRESOLVED',0),counts['partial'])
     for row in previews:
         logger.info('RESULT %s pose=%s parent_pose=%s SMILES=%s',row.get('display_name',f"CMPID_{row['compound_id']}"),row['pose_id'],row['parent_pose'],row['smiles'])
-    pose_file = f'cycle{iteration:02d}.sdf' if cfg.get('pipeline-generation') else 'poses.sdf'
-    logger.info('iteration %s complete structure inventory: %s; final 3D poses: %s',iteration,destination,Path(cfg['out-dir'])/pose_file)
+    if integrated:
+        logger.info('iteration %s complete structure inventory: %s; passing poses go to project SQLite', iteration, destination)
+    else:
+        logger.info('iteration %s complete structure inventory: %s; final 3D poses: %s',
+                    iteration, destination, Path(cfg['out-dir'])/'poses.sdf')
     return counts
