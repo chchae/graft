@@ -75,8 +75,8 @@ def test_scoring_failure_preserves_sampling_csv_without_partial_insert(project, 
 
 
 def test_local_parallel_scores_match_serial_scores(monkeypatch):
-    from graft.chemistry import sa_score
-    monkeypatch.setattr(sa_score.os, 'sched_getaffinity', lambda _: {0, 1}, raising=False)
+    from graft import local_processes
+    monkeypatch.setattr(local_processes.os, 'sched_getaffinity', lambda _: {0, 1}, raising=False)
     compounds = [(3, 'CCO'), (10, 'c1ccccc1'), (20, 'CC(=O)O')]
     assert calculate_sa_scores(compounds, 2) == calculate_sa_scores(compounds, 1)
     assert calculate_sa_scores([], 2) == []

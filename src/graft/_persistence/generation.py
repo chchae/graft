@@ -229,10 +229,25 @@ def crem_parent_selection(path, iteration, count, *, _api):
     return None, []
 
 
-def project_smiles(path, *, _api):
-    with _api.connect(path) as conn:
-        return [(cid, legacy_hooks(_api).canonicalize_smiles(smiles)) for cid,smiles in
-                conn.execute('SELECT id,smiles FROM compound ORDER BY id')]
+def _canonical_project_smiles(smiles, *, _api, parallel):
+    if parallel and len(smiles) >= 2048:
+        from graft.chemistry.smiles import canonicalize_smiles
+        from graft.local_processes import calculate_batch
+
+        # Each worker gets enough molecules to amortize interpreter startup.
+        cpus = min(16, len(smiles) // 1024)
+        return calculate_batch(canonicalize_smiles, smiles, cpus)
+    canonicalize = legacy_hooks(_api).canonicalize_smiles
+    return list(map(canonicalize, smiles))
+
+
+def project_smiles(path, *, _api, parallel=False):
+    from contextlib import closing
+
+    with closing(_api.connect(path)) as conn:
+        rows = conn.execute('SELECT id,smiles FROM compound ORDER BY id').fetchall()
+    canonical = _canonical_project_smiles([smiles for _, smiles in rows], _api=_api, parallel=parallel)
+    return [(cid, smiles) for (cid, _), smiles in zip(rows, canonical)]
 
 
 def crem_parent_docking_scores(path, iteration, ids, *, _api):
@@ -316,7 +331,7 @@ def validate_crem_parent_assignments(path, iteration, *, _api):
     return True
 
 
-def import_crem_results(path, iteration, records, stop_reason, *, _api):
+def import_crem_results(path, iteration, records, stop_reason, *, _api, parallel=False):
     """Atomically publish raw novel identities, provenance and completion, even below target."""
     import json
     if stop_reason not in ('target_count', 'exhausted'):
@@ -331,7 +346,12 @@ def import_crem_results(path, iteration, records, stop_reason, *, _api):
             if reason:
                 raise RuntimeError(reason)
             return saved['population_count']
-        existing = {legacy_hooks(_api).canonicalize_smiles(r[0]) for r in conn.execute('SELECT smiles FROM compound')}
+        # Retain the transaction through the duplicate check and all inserts.
+        # Calculator processes receive only strings and never open this database.
+        existing = set(_canonical_project_smiles(
+            [smiles for (smiles,) in conn.execute('SELECT smiles FROM compound')],
+            _api=_api, parallel=parallel,
+        ))
         parent_ids = None
         if saved['plan']['protocol'] == 'crem_parent_docking_mcs_v1':
             parent_ids = {p['compound_id'] for p in saved['plan']['parents']}

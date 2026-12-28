@@ -86,7 +86,9 @@ def test_completed_generation_backfills_properties_preserving_every_other_result
 
 
 def test_parallel_and_serial_calculation_match(monkeypatch):
-    monkeypatch.setattr(descriptors.os, 'sched_getaffinity', lambda _: {0, 1}, raising=False)
+    from graft import local_processes
+
+    monkeypatch.setattr(local_processes.os, 'sched_getaffinity', lambda _: {0, 1}, raising=False)
     compounds = [(1, 'CCO', None), (8, 'c1ccc(O)c(O)c1', 2.5)]
     assert descriptors.calculate_rdkit_descriptors_batch(compounds, 2) == descriptors.calculate_rdkit_descriptors_batch(compounds, 1)
     assert descriptors.calculate_rdkit_descriptors_batch([], 1) == []

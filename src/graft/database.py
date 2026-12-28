@@ -20,6 +20,7 @@ import sys
 _compatibility_api = sys.modules[__name__]
 from graft._persistence.legacy_hooks import LegacyDatabaseHooks
 _legacy_hooks = LegacyDatabaseHooks(lambda: _compatibility_api._core)
+_standard_canonicalize_smiles = _core.canonicalize_smiles
 
 
 RDK_DESCRIPTOR_TYPES = {
@@ -300,7 +301,10 @@ def crem_parent_selection(path, iteration, count):
 
 def project_smiles(path):
     from graft._persistence import generation
-    return generation.project_smiles(path, _api=_compatibility_api)
+    return generation.project_smiles(
+        path, _api=_compatibility_api,
+        parallel=_core.canonicalize_smiles is _standard_canonicalize_smiles,
+    )
 
 
 def crem_parent_docking_scores(path, iteration, ids):
@@ -345,7 +349,10 @@ def growth_pipeline_results(path, iteration):
 def import_crem_results(path, iteration, records, stop_reason):
     'Atomically publish raw novel identities, provenance and completion, even below target.'
     from graft._persistence import generation
-    return generation.import_crem_results(path, iteration, records, stop_reason, _api=_compatibility_api)
+    return generation.import_crem_results(
+        path, iteration, records, stop_reason, _api=_compatibility_api,
+        parallel=_core.canonicalize_smiles is _standard_canonicalize_smiles,
+    )
 
 
 def _docking_completion_reason(rows, target_count, conn=None, iteration=None):

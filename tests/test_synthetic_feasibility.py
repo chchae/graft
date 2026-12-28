@@ -10,7 +10,7 @@ import pytest
 from graft import _core
 from graft.driver import build_stages
 from graft.stages import synthetic_feasibility
-from graft.chemistry.sa_score import calculate_sa_score
+from graft.chemistry.sa_score import calculate_sa_score, calculate_sa_scores
 
 
 def _project(tmp_path):
@@ -37,6 +37,7 @@ def _project(tmp_path):
 
 def test_worker_persists_solved_route_feasibility(monkeypatch, tmp_path):
     args = _project(tmp_path)
+    args.sa_score_cpus = 2
     monkeypatch.setattr(synthetic_feasibility.shutil, "which", lambda _: "/bin/aizynthcli")
 
     def run(command, **kwargs):
@@ -68,7 +69,11 @@ def test_worker_persists_solved_route_feasibility(monkeypatch, tmp_path):
     for smiles, score in scores:
         assert score == pytest.approx(calculate_sa_score(smiles))
     # A second invocation must not rerun the route search or score calculation.
-    monkeypatch.setattr(synthetic_feasibility, "calculate_sa_score", lambda _: pytest.fail("rescored"))
+    def no_rescore(rows, cpus):
+        assert not rows
+        return []
+
+    monkeypatch.setattr(synthetic_feasibility, "calculate_sa_scores", no_rescore)
     monkeypatch.setattr(synthetic_feasibility.subprocess, "run", lambda *a, **k: pytest.fail("searched again"))
     assert synthetic_feasibility.process_iteration(args, 1) == 0
 
@@ -112,11 +117,11 @@ def test_missing_sa_scores_backfilled_without_changing_scientific_results(monkey
     args.aizynth_config = None  # Backfill must not require route-search dependencies.
     scored = []
 
-    def score(smiles):
-        scored.append(smiles)
-        return calculate_sa_score(smiles)
+    def score(rows, cpus):
+        scored.extend(smiles for _, smiles in rows)
+        return calculate_sa_scores(rows, cpus)
 
-    monkeypatch.setattr(synthetic_feasibility, "calculate_sa_score", score)
+    monkeypatch.setattr(synthetic_feasibility, "calculate_sa_scores", score)
     monkeypatch.setattr(synthetic_feasibility.subprocess, "run", lambda *a, **k: pytest.fail("route search rerun"))
     assert synthetic_feasibility.choose_iteration(args, None) == 1
     assert synthetic_feasibility.process_iteration(args, 1) == 0

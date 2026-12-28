@@ -68,13 +68,15 @@ def mixed_record(args, iteration, directory, ids, servers):
     capacity = partition_capacity(template['settings'], template['cpus'])
     identity = {key: template[key] for key in ('iteration', 'db_path', 'charge_method', 'source_fingerprints')}
     parts = []
-    slurm = [dict(cpus=capacity)] if capacity else []
+    share = min(capacity, getattr(args, 'amber_slurm_share_cpus', capacity))
+    slurm = [dict(cpus=share)] if capacity else []
     routes = iter(weighted_shards(ids, [*slurm, *servers]))
     if capacity:
         _, primary_ids = next(routes)
         parts.append(dict(template, compound_ids=primary_ids, cpus=capacity))
     print(f'Amber GBSA: Slurm partition {template["settings"]["partition"]} '
-          f'usable CPU budget={capacity}, configured limit={template["cpus"]}.', flush=True)
+          f'usable CPU budget={capacity}, configured limit={template["cpus"]}, '
+          f'CPU weight for compound assignment={share}.', flush=True)
     for second, part in routes:
         run_id = 'run-' + uuid.uuid4().hex
         work_dir = str(remote_path(second['directory']))

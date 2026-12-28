@@ -12,7 +12,7 @@ from graft.paths import stage_directory
 from graft import _core as c
 from graft import database
 from graft.stages._logging import work_started, timed_stage
-from graft.chemistry.sa_score import calculate_sa_score
+from graft.chemistry.sa_score import calculate_sa_scores
 from graft.states import CompoundState as State
 
 
@@ -71,7 +71,7 @@ def process_iteration(args, iteration):
     missing_scores = database.missing_sa_scores(args.db_path, iteration)
     if missing_scores:
         work_started(f"Iteration {iteration}: calculating RDKit SA scores for {len(missing_scores)} compounds.")
-    scores = [(cid, calculate_sa_score(smiles)) for cid, smiles in missing_scores]
+    scores = calculate_sa_scores(missing_scores, getattr(args, 'sa_score_cpus', 1))
     updated = database.store_sa_scores(args.db_path, scores)
     if updated:
         print(f"Iteration {iteration}: RDKit SA scores stored for {updated} compounds.")
@@ -193,10 +193,8 @@ def import_results(args, iteration, result_file):
         for smiles, feasible in results.items()
         for compound_id in by_smiles[smiles]
     ]
-    scores = [
-        (compound_id, calculate_sa_score(smiles))
-        for compound_id, smiles in database.missing_sa_scores(args.db_path, iteration)
-    ]
+    scores = calculate_sa_scores(database.missing_sa_scores(args.db_path, iteration),
+                                 getattr(args, 'sa_score_cpus', 1))
     updated = database.import_synthetic_results(args.db_path, iteration, values, scores)
     print(
         f"Iteration {iteration}: imported {updated} new synthetic results; "

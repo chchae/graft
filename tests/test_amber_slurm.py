@@ -69,11 +69,12 @@ def test_invalid_flags(tmp_path, key, value):
         _core.load_project_toml(toml)
 
 
+@pytest.mark.parametrize('key', ['amber-slurm-cpus', 'amber-slurm-share-cpus'])
 @pytest.mark.parametrize('cpus', [True, 0, -1, 385, 384.0, '384'])
-def test_slurm_budget_validation(tmp_path, cpus):
-    with pytest.raises(ValueError, match='amber-slurm-cpus'):
+def test_slurm_budget_validation(tmp_path, key, cpus):
+    with pytest.raises(ValueError, match=key):
         amber_settings({'out-dir': 'output', 'use-slurm': True,
-                        'amber-slurm-cpus': cpus}, tmp_path)
+                        key: cpus}, tmp_path)
 
 
 @pytest.mark.parametrize('value', [True, False, 0, -1, 600.0, '', '600', '00:10:00', None])
@@ -728,3 +729,25 @@ def test_amber_split_uses_live_slurm_capacity_once(project, monkeypatch, capacit
     monkeypatch.setattr(slurm, 'partition_capacity', lambda *a: pytest.fail('rebalanced saved work'))
     monkeypatch.setattr(amber, 'poll', lambda *a: False)
     assert slurm.poll(project, 1, project.output, amber.load_job(project.output)) is False
+
+
+def test_amber_slurm_share_is_independent_of_array_concurrency(project, monkeypatch):
+    project.second_servers = [dict(host=host, cpus=192, directory=f'/share-{host}')
+                              for host in ('primer', 'primer1')]
+    project.second_server = project.second_servers[0]
+    project.amber_second_env = '/amber'
+    parsed = amber_settings({'out-dir': 'output', 'use-slurm': True, 'amber-slurm-share-cpus': 144},
+                            project.output)
+    project.amber_slurm_share_cpus = parsed['amber_slurm_share_cpus']
+    monkeypatch.setattr(slurm, 'partition_capacity', lambda settings, limit: 192)
+
+    ids = list(range(1, 1001))
+    record = amber.new_record(project, 1, project.output, ids)
+    assert [len(part['compound_ids']) for part in record['parts']] == [273, 363, 364]
+    assert [part['cpus'] for part in record['parts']] == [192, 192, 192]
+    assert [cid for part in record['parts'] for cid in part['compound_ids']] == ids
+
+    project.amber_slurm_share_cpus = 96
+    monkeypatch.setattr(amber, 'poll', lambda *a: False)
+    assert slurm.poll(project, 1, project.output, amber.load_job(project.output)) is False
+    assert amber.load_job(project.output) == record

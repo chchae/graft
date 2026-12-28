@@ -1,5 +1,6 @@
 """Local sidechain assembly and reproducible, bounded Cartesian enumeration."""
 import csv
+from contextlib import closing
 import hashlib
 import heapq
 import math
@@ -10,6 +11,7 @@ import secrets
 from rdkit import Chem, rdBase
 
 from graft import _core, database
+from graft.local_processes import ordered_map, process_pool, worker_count
 
 
 class NonSingleAttachmentBoundaryError(RuntimeError):
@@ -464,22 +466,53 @@ def assemble(scaffold, sidechains):
         return None
 
 
-def write_batch(plan, start, stop, directory):
-    """Materialize only one batch, with sidechain provenance for every attempt."""
+def _assembly_inputs(plan):
     scaffold = Chem.MolFromSmiles(plan['scaffold_smiles'])
-    # Parse each selected fragment once per batch, rather than once per product.
     molecules = {row['smiles']: Chem.MolFromSmiles(row['smiles'])
                  for pool in plan['pools'] for row in pool}
+    return plan, scaffold, molecules
+
+
+def _assemble_position(inputs, position):
+    plan, scaffold, molecules = inputs
+    rows = combination_at(plan, position)
+    smiles = assemble(scaffold, [molecules[row['smiles']] for row in rows])
+    return position, ','.join(str(row['line']) for row in rows), smiles
+
+
+def _initialize_assembly_process(plan):
+    global _assembly_process_inputs
+    _assembly_process_inputs = _assembly_inputs(plan)
+
+
+def _assemble_in_process(position):
+    return _assemble_position(_assembly_process_inputs, position)
+
+
+def _assemble_batch(plan, start, stop, cpus):
+    positions = range(start, stop)
+    # Startup and fragment parsing dominate very small assembly batches.
+    workers = worker_count(cpus, max(1, len(positions) // 512))
+    if workers <= 1:
+        inputs = _assembly_inputs(plan)
+        for position in positions:
+            yield _assemble_position(inputs, position)
+        return
+    with process_pool(workers, initializer=_initialize_assembly_process, initargs=(plan,)) as pool:
+        yield from ordered_map(pool, _assemble_in_process, iter(positions), workers, chunksize=64)
+
+
+def write_batch(plan, start, stop, directory, *, cpus=1):
+    """Materialize only one batch, publishing provenance in combination order."""
     output = directory / f'generated-{start}-{stop}.csv'
     audit = directory / f'assembly-{start}-{stop}.tsv'
-    with output.open('w', newline='') as stream, audit.open('w', newline='') as log:
+    with output.open('w', newline='') as stream, audit.open('w', newline='') as log, \
+            closing(_assemble_batch(plan, start, stop, cpus)) as products:
         writer, reporter = csv.writer(stream), csv.writer(log, delimiter='\t')
         writer.writerow(['SMILES'])
         reporter.writerow(['combination', 'sidechain_lines', 'smiles', 'status'])
-        for position in range(start, stop):
-            rows = combination_at(plan, position)
-            smiles = assemble(scaffold, [molecules[row['smiles']] for row in rows])
-            reporter.writerow([position, ','.join(str(row['line']) for row in rows),
+        for position, lines, smiles in products:
+            reporter.writerow([position, lines,
                                smiles or '', 'assembled' if smiles else 'invalid_product'])
             if smiles:
                 writer.writerow([smiles])

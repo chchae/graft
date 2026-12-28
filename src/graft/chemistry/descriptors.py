@@ -1,14 +1,13 @@
 """RDKit properties of original reference and generated SMILES."""
 from graft.chemistry import property_values as properties
-from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
 import math
-import os
 
 from rdkit import Chem
 from rdkit.Chem import Crippen, Descriptors, FilterCatalog, Lipinski, QED, rdMolDescriptors
 
 from graft.chemistry.sa_score import calculate_sa_score_for_mol
+from graft.local_processes import calculate_batch
 
 
 @lru_cache(maxsize=2)
@@ -62,23 +61,9 @@ def _calculate_input(values):
 
 def calculate_rdkit_descriptors_batch(compounds, cpus=1):
     """Calculate ID/SMILES/existing-SA rows locally without subprocess DB access."""
-    if isinstance(cpus, bool) or not isinstance(cpus, int) or cpus < 1:
-        raise ValueError('sa-score-cpus must be a positive integer')
     compounds = list(compounds)
-    if not compounds:
-        return []
-    available = (len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity')
-                 else (os.cpu_count() or 1))
-    workers = min(cpus, available, len(compounds))
-    ids = [row[0] for row in compounds]
-    inputs = [(row[1], row[2]) for row in compounds]
-    if workers == 1:
-        values = [_calculate_input(value) for value in inputs]
-    else:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            chunksize = max(1, len(compounds) // (workers * 4))
-            values = list(pool.map(_calculate_input, inputs, chunksize=chunksize))
-    return list(zip(ids, values))
+    values = calculate_batch(_calculate_input, [(row[1], row[2]) for row in compounds], cpus)
+    return [(row[0], value) for row, value in zip(compounds, values)]
 
 
 def store_reference_descriptors(db_path, cpus=1):

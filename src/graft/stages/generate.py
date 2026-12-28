@@ -123,6 +123,7 @@ def finalize_legacy_generation(args, iteration):
 def _run_combichem(args, iteration, directory):
     from graft.chemistry import combichem
     work_started(f'Iteration {iteration}: starting local combichem generation.')
+    cpus = getattr(args, 'sa_score_cpus', 1)
     plan = combichem.prepare_plan(args, iteration, directory)
     from graft.chemistry.scaffold import _publish
     import json
@@ -156,9 +157,9 @@ def _run_combichem(args, iteration, directory):
                 plan = combichem.refill_plan(args, iteration, directory, plan)
                 break
             stop = min(total, start + plan['batch_size'])
-            generated = combichem.write_batch(plan, start, stop, folder)
+            generated = combichem.write_batch(plan, start, stop, folder, cpus=cpus)
             inserted = insert_druglike_batch(
-                generated, iteration, args.target_count, args.db_path, getattr(args, 'sa_score_cpus', 1),
+                generated, iteration, args.target_count, args.db_path, cpus,
                 combichem_progress=(start, stop, round_id),
             )
             print(f'Iteration {iteration}: combichem round {round_id} attempted {stop}/{total} combinations, '

@@ -1,5 +1,33 @@
 # Graft specification
 
+## Local CPU calculation and mixed Amber admission
+
+**Implementation:** use ordered, bounded local process batches for RDKit properties
+and SA scores, including missing-SA backfills in the synthetic feasibility stage.
+The configured `sa-score-cpus` also caps local 2D Combichem assembly. Small
+assembly batches stay serial to amortize process startup. Preserve combination
+order, sidechain provenance, and the transactional population/cursor update.
+Calculators consume only detached inputs. The stage owns SQLite transactions and
+keeps whole-batch descriptor and SA result publication.
+
+Build the CReM exclusion snapshot from IDs and SMILES, closing the SQLite
+connection before parallel canonicalization. Large snapshots use up to 16
+processes within CPU affinity. Preserve ordered IDs, duplicate identities and
+legacy invalid-SMILES behavior. Keep the final CReM import duplicate check inside
+its transaction and leave frozen generation and mapping fingerprints compatible.
+The existing Slurm launch signature also covers configuration and persistence
+sources. Reattaching to a live allocation submitted by an earlier runtime still
+requires that runtime when its launch signature differs.
+
+An optional `amber-slurm-share-cpus` (integer 1–384) caps Slurm's CPU weight for
+compound assignment in a new mixed Slurm/SSH Amber batch. Omitting it uses the
+usable Slurm CPU budget as the weight. For example, a weight cap of 144 with a
+usable Slurm budget of 192 and two 192-slot SSH endpoints assigns
+273, 363 and 364 of 1,000 compounds, respectively. The Slurm array's concurrency
+is still capped by usable CPUs, `amber-slurm-cpus`, and its own task count.
+Recover each saved subset and JobId as submitted. Whole-stage supervision
+remains sequential. Production end-to-end throughput is unmeasured.
+
 ## Multiple second-server endpoints
 
 **Confirmed requirement:** accept a semicolon-separated list of SSH endpoints

@@ -160,6 +160,26 @@ def test_project_smiles_preserves_ids_duplicates_none_and_stored_results(chemist
     assert _compound_rows(chemistry_db) == before
 
 
+def test_parallel_project_smiles_preserves_snapshot_order_and_legacy_identities(chemistry_db, monkeypatch):
+    from graft import local_processes
+
+    monkeypatch.setattr(local_processes.os, 'sched_getaffinity', lambda _: {0, 1}, raising=False)
+    inputs = [(cid, f'OLD_{cid}', ('OCC', 'C[C@@H](O)F', 'CCO', 'C[C@H](O)F')[cid % 4])
+              for cid in range(100, 2150)]
+    inputs[-1] = (inputs[-1][0], inputs[-1][1], 'not_smiles')
+    with closing(sqlite3.connect(chemistry_db)) as conn, conn:
+        conn.executemany('INSERT INTO compound(id,name,smiles,iteration,state) '
+                         "VALUES (?,?,?,0,'reference')", reversed(inputs))
+    expected = [(10, 'CCO'), (20, 'C[C@H](O)F')] + [
+        (cid, _core.canonicalize_smiles(smiles)) for cid, _, smiles in inputs]
+
+    assert database.project_smiles(chemistry_db) == expected
+    records = [_record('OCC', 'old'), _record('CCN', 'new'), _record('NCC', 'duplicate')]
+    assert database.import_crem_results(chemistry_db, 1, records, 'exhausted') == 1
+    with closing(sqlite3.connect(chemistry_db)) as conn:
+        assert conn.execute('SELECT smiles FROM compound WHERE iteration=1').fetchall() == [('CCN',)]
+
+
 def test_crem_import_deduplicates_canonical_identity_but_keeps_stereo_and_provenance(chemistry_db):
     before = _compound_rows(chemistry_db)
     records = [_record(smiles, str(index)) for index, smiles in enumerate([

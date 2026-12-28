@@ -701,6 +701,12 @@ def amber_settings(config: dict[str, Any], base: Path) -> dict[str, Any]:
         if isinstance(cpus, bool) or not isinstance(cpus, int) or not 1 <= cpus <= 384:
             raise ValueError('amber-slurm-cpus must be an integer between 1 and 384')
         settings['amber_cpus'] = cpus
+        share = config.get('amber-slurm-share-cpus')
+        if share is not None:
+            share = _require_positive_int(share, 'amber-slurm-share-cpus')
+            if share > 384:
+                raise ValueError('amber-slurm-share-cpus must be between 1 and 384')
+            settings['amber_slurm_share_cpus'] = share
         defaults = {
             'host': 'slurm', 'partition': 'cpu',
             'env': '/share/opt/amber26/envs/AmberTools26',

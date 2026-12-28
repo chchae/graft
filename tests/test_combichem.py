@@ -18,6 +18,24 @@ from graft.chemistry.scaffold import prepare_iteration_scaffold
 from graft.stages import generate
 
 
+def test_parallel_assembly_preserves_csv_and_provenance_order(tmp_path, monkeypatch):
+    from graft import local_processes
+
+    monkeypatch.setattr(local_processes.os, 'sched_getaffinity', lambda _: {0, 1})
+    pools = [[dict(smiles=smiles, line=index)
+              for index, smiles in enumerate(itertools.islice(itertools.cycle(fragments), 35))]
+             for fragments in (('*C', '*O', '*C=C'), ('*Cl', '*N', '*c1ccccc1'))]
+    plan = dict(scaffold_smiles='[*:0]C[C@H](F)O[*:1]', pools=pools,
+                total_combinations=str(35 * 35), offset='12', stride='11')
+    serial, parallel = tmp_path / 'serial', tmp_path / 'parallel'
+    for folder in (serial, parallel):
+        folder.mkdir()
+    combichem.write_batch(plan, 3, 1100, serial)
+    combichem.write_batch(plan, 3, 1100, parallel, cpus=2)
+    assert {p.name: p.read_bytes() for p in serial.iterdir()} == {
+        p.name: p.read_bytes() for p in parallel.iterdir()}
+
+
 def test_library_attachment_validation_deduplication_and_audit(tmp_path):
     library = tmp_path / 'edges.smi'
     library.write_text('[*]N\n[*]Cl\n[*]C first\n*C duplicate\n[*]OC\n'
