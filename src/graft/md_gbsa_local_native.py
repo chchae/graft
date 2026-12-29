@@ -22,8 +22,10 @@ def validate_input(root):
         raise RuntimeError('Invalid Prime request')
     if set(config['files']) != {'prime/frames.maegz', 'frames.json', 'identity.json', 'md/md.job.json'}:
         raise RuntimeError('Unexpected Prime input manifest')
-    if (config['protocol'].get('prime_job_type'), config['protocol'].get('prime_flexdist'),
-            config['protocol'].get('prime_flexgroup')) != ('REAL_MIN', 6.0, 'residue'):
+    protocol = config['protocol']
+    if (protocol.get('prime_job_type'), protocol.get('prime_flexdist'),
+            protocol.get('prime_flexgroup')) not in (
+                ('REAL_MIN', 6.0, 'residue'), ('ENERGY', None, None)):
         raise RuntimeError('Unexpected Prime scientific protocol')
     for name, digest in config['files'].items():
         if hashlib.sha256((root/name).read_bytes()).hexdigest() != digest:
@@ -76,10 +78,11 @@ def poll(root, suite):
         count = frame_count(root/'prime/frames.maegz')
         if count != protocol['snapshots']:
             raise RuntimeError('Prime MAEGZ frame count differs from saved protocol')
+    options = (['-job_type', 'ENERGY', '-frozen'] if protocol.get('prime_job_type') == 'ENERGY'
+               else ['-job_type', 'REAL_MIN', '-rflexdist', '6.0', '-rflexgroup', 'residue'])
     command = [str(suite/'prime_mmgbsa'), 'frames.maegz', '-JOBNAME', 'prime_mmgbsa',
                '-HOST', 'localhost:'+str(config['slots']), '-NJOBS', str(count),
-               '-ligand', 'atom.'+native.LIGAND+' 1', '-job_type', 'REAL_MIN',
-               '-rflexdist', '6.0', '-rflexgroup', 'residue', '-out_type', 'COMPLEX',
+               '-ligand', 'atom.'+native.LIGAND+' 1', *options, '-out_type', 'COMPLEX',
                '-report_prime_log', 'yes', '-OVERWRITE']
     if journal.exists():
         # Recover the exact command frozen before submission.

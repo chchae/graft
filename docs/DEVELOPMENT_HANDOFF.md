@@ -1,5 +1,35 @@
 # Graft Development Handoff
 
+## Second-server execution for MD snapshot Prime
+
+**Confirmed requirement:** run post-MD snapshot Prime on the configured
+`second-server` endpoints and use their CPUs in parallel. Desmond still runs
+on its configured GPU host. Apply the routing to new MD selections.
+
+**Implementation:** freeze the assignment of original compounds, including
+all replicas, by the effective CPU budget of each endpoint. Use the standalone
+Prime installation for snapshot Prime unless `md-gbsa-local-schrodinger` is
+set. Each endpoint uses its `second-server` CPU budget up to 192, subject to
+smaller explicit `prime-gbsa-local-cpus` and `md-gbsa-local-cpus` limits.
+Map coordinator mounts to their remote export paths and verify ownership
+through SSH before claiming the selection. Keep one native localhost parent
+per endpoint with one subjob per verified snapshot in the batch. Parents on
+independent endpoints can run concurrently. Preserve the Glide/Prime fences,
+saved endpoints and JobIds, and verified ensemble publication.
+
+Routing alone preserves the default snapshot `ENERGY -frozen` calculation.
+An explicit `md-gbsa-local-compute = true` retains its existing flexible
+`REAL_MIN` protocol. Explicit false keeps snapshot Prime on the MD host.
+Without `second-server`, use the existing snapshot Prime settings.
+RORC uses two endpoints with up to 192 CPU slots each. Throughput on
+production ensembles remains unmeasured.
+
+**Verification:** the two RORC shares map to `/home1/prime_share` on their
+respective SSH hosts. Read-only Schrödinger 2026-4 help and localhost
+JobServer checks passed on both hosts. Regression tests cover overlapping
+native batches with mocked jobs, per-endpoint path translation and slot
+limits, and preserving a saved reservation if its shared directory vanishes.
+
 ## Skip the redundant integrated CReM cycle SDF
 
 Integrated CReM publishes the cycle SMILES list and imports the representative
@@ -104,8 +134,9 @@ one native batch at a time under the existing project and cross-project
 submission fences. The 192-slot ceiling and explicit smaller Prime CPU cap
 apply on each endpoint. The existing stage-specific executable and environment
 settings apply to every listed server. Saved native manifests retain their
-endpoints and scientific settings. These routes cover integrated CReM Generate
-and standalone Prime GBSA. REINVENT and MD-GBSA retain their own configuration.
+endpoints and scientific settings. REINVENT and Desmond retain their own
+execution settings. Post-MD snapshot Prime follows the second-server
+routing described above.
 
 ## Parallel Glide reference planning on the coordinator
 

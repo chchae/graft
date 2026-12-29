@@ -16,7 +16,7 @@ from graft.stages import md_gbsa_pipeline as pipeline
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, '_POLL_SECONDS', 0.)
-    def create(count, *, slow_failure=False, running_first=False):
+    def create(count, *, slow_failure=False, running_first=False, two_servers=False):
         db = tmp_path/'project.sqlite'
         with database.connect(db) as conn:
             _core.create_sqlite_schema(conn)
@@ -25,6 +25,10 @@ def project(tmp_path, monkeypatch):
                              [(f'c{i}',) for i in range(count)])
         settings = dict(root='/md', suite='/suite', protocol=dict(snapshots=5, seed=1), replicates=1,
                         local_compute=dict(root=str(tmp_path/'share'), slots=192))
+        if two_servers:
+            settings['local_compute'].update(ssh_host='primer1', ids=list(range(1, count+1, 2)))
+            settings['local_compute_peers'] = [
+                dict(root=str(tmp_path/'share2'), slots=192, ssh_host='primer2', ids=list(range(2, count+1, 2)))]
         saved = database.freeze_md_gbsa_selection(db, 1, settings, count=count,
                                                   target_count=count, prime_count=count)
         tasks = [(cid, 0, f'/md/CMPID_{cid}/replica01') for cid in saved['ids']]
@@ -52,20 +56,23 @@ def project(tmp_path, monkeypatch):
             assert kw['prepared'] and not kw['collect']
             state['polls'].append(kw)
             current = local.task_root(config, cid, replica)
+            base = current.parents[1]
             if (current/'prime/pool.json').exists():
                 assert kw.get('existing'), 'identified parent used the submission path'
                 batch = json.loads((current/'prime/pool.json').read_text())['batch']
-                for p in Path(config['local_compute']['root']).glob('CMPID_*/replica*/prime/pool.json'):
+                if two_servers:
+                    assert len(state['batches']) == 2, 'a batch was polled to completion before its peer started'
+                for p in base.glob('CMPID_*/replica*/prime/pool.json'):
                     if json.loads(p.read_text())['batch'] == batch:
                         identity = json.loads((p.parent.parent/'input.json').read_text())['id']
                         write(p.parent.parent/'result.json', result(identity))
                 return result(cid)
-            members = [p.parent for p in Path(config['local_compute']['root']).glob('CMPID_*/replica*/input.json')
+            members = [p.parent for p in base.glob('CMPID_*/replica*/input.json')
                        if not (p.parent/'prime/pool.json').exists()]
             batch = f'batch-{len(state["batches"]):032x}'
             state['batches'].append([json.loads((p/'input.json').read_text())['id'] for p in members])
             journal = dict(job_id='saved-'+batch)
-            write(Path(config['local_compute']['root'])/'pools'/batch/'prime/prime.job.json', journal)
+            write(base/'pools'/batch/'prime/prime.job.json', journal)
             for p in members:
                 identity = json.loads((p/'input.json').read_text())['id']
                 write(p/'prime/pool.json', dict(batch=batch))
@@ -111,6 +118,14 @@ def test_full_192_slot_wave_and_immediate_owner_commits(project, monkeypatch):
     assert database.completed_md_ids(db, 1) == set(range(1, 41))
     assert threading.get_ident() not in state['prepared_threads'] | state['collected_threads']
     assert not any(t.name.startswith(('graft-md-frames', 'graft-md-collect')) for t in threading.enumerate())
+
+
+def test_native_batches_overlap_on_independent_endpoints(project, monkeypatch):
+    monkeypatch.setattr(pipeline, 'time', SimpleNamespace(monotonic=lambda: 0.))
+    run, state, db, _, _ = project(8, running_first=True, two_servers=True)
+    run()
+    assert sorted(sorted(batch) for batch in state['batches']) == [[1, 3, 5, 7], [2, 4, 6, 8]]
+    assert database.completed_md_ids(db, 1) == set(range(1, 9))
 
 
 def test_small_final_wave_does_not_wait_for_192_snapshots(project, monkeypatch):

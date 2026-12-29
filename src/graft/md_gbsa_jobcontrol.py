@@ -152,11 +152,12 @@ def install(native):
     native.poll_job = poll
 
 
-def pool_command(suite, slots, snapshots):
+def pool_command(suite, slots, snapshots, job_type='REAL_MIN'):
+    options = (['-job_type', 'ENERGY', '-frozen'] if job_type == 'ENERGY'
+               else ['-job_type', 'REAL_MIN', '-rflexdist', '6.0', '-rflexgroup', 'residue'])
     return [str(suite/'prime_mmgbsa'), 'frames.maegz', '-JOBNAME', 'prime_mmgbsa',
         '-HOST', 'localhost:'+str(slots), '-NJOBS', str(snapshots),
-        '-ligand', 'atom.i_graft_md_ligand 1', '-job_type', 'REAL_MIN',
-        '-rflexdist', '6.0', '-rflexgroup', 'residue', '-out_type', 'COMPLEX',
+        '-ligand', 'atom.i_graft_md_ligand 1', *options, '-out_type', 'COMPLEX',
         '-report_prime_log', 'yes', '-OVERWRITE']
 
 
@@ -355,7 +356,8 @@ def install_pool(helper):
                 (batch/'prime').mkdir(parents=True)
                 config=helper.validate_input(root)
                 request=dict(mode='pooled_frames_v1',members=members,slots=config['slots'],
-                    command=pool_command(suite,config['slots'],sum(m['snapshots'] for m in members)))
+                    command=pool_command(suite,config['slots'],sum(m['snapshots'] for m in members),
+                                         config['protocol'].get('prime_job_type', 'REAL_MIN')))
                 native.save(batch/'request.json',request)
                 prepare_pool(batch,helper)
             request=prepare_pool(batch,helper)

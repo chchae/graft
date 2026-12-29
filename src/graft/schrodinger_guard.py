@@ -126,10 +126,10 @@ def register_md_remote(settings):
         registry = _md_registry()
         registry.parent.mkdir(parents=True,exist_ok=True)
         saved = json.loads(registry.read_text()) if registry.exists() else {}
-        for remote in (settings, settings.get('local_compute')):
-            if remote:
-                saved[remote['ssh_host']+'|'+remote['suite']+'|'+remote['root']] = {
-                    key:remote[key] for key in ('ssh_host','suite','helper','root')}
+        from graft.md_gbsa_local import backends
+        for remote in (settings, *backends(settings)):
+            saved[remote['ssh_host']+'|'+remote['suite']+'|'+remote['root']] = {
+                key:remote[key] for key in ('ssh_host','suite','helper','root')}
         from graft.md_gbsa_native import save
         save(registry,saved)
 
@@ -142,9 +142,9 @@ def unregister_md_remote(settings):
         registry = _md_registry()
         if registry.exists():
             saved=json.loads(registry.read_text())
-            for remote in (settings, settings.get('local_compute')):
-                if remote:
-                    saved.pop(remote['ssh_host']+'|'+remote['suite']+'|'+remote['root'],None)
+            from graft.md_gbsa_local import backends
+            for remote in (settings, *backends(settings)):
+                saved.pop(remote['ssh_host']+'|'+remote['suite']+'|'+remote['root'],None)
             from graft.md_gbsa_native import save
             save(registry,saved)
 

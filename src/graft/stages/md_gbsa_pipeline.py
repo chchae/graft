@@ -1,4 +1,5 @@
 """Worker-owned frame preparation, native Prime batching and result collection."""
+from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import json
 import threading
@@ -77,6 +78,8 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
     """
     remaining = {(cid, replica): (cid, replica, root) for cid, replica, root in tasks
                  if cid not in resolved}
+    routes = {key: local.backend_for(settings, key[0]) for key in remaining}
+    endpoint = {key: (route.get('ssh_host'), route['root']) for key, route in routes.items()}
     prepared = set()
     preparing, collecting = {}, {}
     archive = directory/'adam-results'
@@ -158,31 +161,37 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
                     wait(list(preparing)+list(collecting), timeout=.2, return_when=FIRST_COMPLETED)
                     continue
 
-                bound, unbound = [], []
+                bound, unbound = [], defaultdict(list)
+                incoming = {endpoint[key] for key in remaining
+                            if key not in prepared and key not in collecting.values()}
+                transferring = {endpoint[key] for key in preparing.values()}
                 for key in remaining:
                     if key not in prepared or key in collecting.values():
                         continue
                     if (local.task_root(settings, *key)/'result.json').exists():
                         continue  # Wait for a collection slot, never poll/submit again.
                     token = task_binding(settings,key)
-                    (bound if token else unbound).append((key, token))
-                incoming = bool(preparing) or any(key not in prepared and key not in collecting.values()
-                                                  for key in remaining)
-                distinct = {key[0] for key, _ in unbound}
-                ready_frames = len(distinct)*settings['protocol']['snapshots']
+                    if token:
+                        bound.append((key, token))
+                    else:
+                        unbound[endpoint[key]].append(key)
                 now = time.monotonic()
                 # Track each waiting task, so new arrivals or a fenced launch
                 # cannot postpone the oldest prepared input indefinitely.
-                ready_since = {key: ready_since.get(key, now) for key, _ in unbound}
-                # A slow/stuck transfer must not extend the absolute deadline.
-                batch_due = coalescing_due(ready_since,now,bool(preparing))
+                ready_since = {key: ready_since.get(key, now) for keys in unbound.values() for key in keys}
                 candidate = next(((key, token) for key, token in bound
-                                  if time.monotonic() >= next_poll.get(token, 0)), None)
-                if candidate is None and unbound and (ready_frames >= settings['local_compute']['slots']
-                                                       or not incoming or batch_due):
-                    key, _ = unbound[0]
-                    if time.monotonic() >= next_poll.get('new', 0):
-                        candidate = key, 'new'
+                                  if time.monotonic() >= next_poll.get((endpoint[key], token), 0)), None)
+                busy_endpoints = {endpoint[key] for key, _ in bound}
+                for route, keys in unbound.items():
+                    if route in busy_endpoints:
+                        continue
+                    key = keys[0]
+                    ready_frames = len({cid for cid, _ in keys}) * settings['protocol']['snapshots']
+                    batch_due = coalescing_due({k: ready_since[k] for k in keys}, now, route in transferring)
+                    if (ready_frames >= routes[key]['slots'] or route not in incoming or batch_due):
+                        if time.monotonic() >= next_poll.get((route, 'new'), 0):
+                            candidate = key, 'new'
+                            break
                 if candidate is not None:
                     key, token = candidate
                     cid, replica, root = remaining[key]
@@ -193,15 +202,18 @@ def run(args, iteration, settings, tasks, progress, status_file, directory,
                     except guard.SubmissionBlocked as exc:
                         print(str(exc))
                         return
-                    next_poll[token] = time.monotonic()+_POLL_SECONDS
+                    route = endpoint[key]
+                    deadline = time.monotonic()+_POLL_SECONDS
+                    next_poll[route, token] = deadline
                     actual = task_binding(settings,key)
                     if actual:
-                        next_poll[actual] = next_poll[token]
+                        next_poll[route, actual] = deadline
                         if token == 'new' and actual.startswith('pool:'):
                             request = local.task_root(settings, cid, replica).parents[1]/'pools'/actual[5:]/'request.json'
                             if request.exists():
                                 batch = json.loads(request.read_text())
-                                print(f'MD-GBSA Prime batch: compounds={len(batch["members"])}, '
+                                host = routes[key].get('ssh_host', 'localhost')
+                                print(f'MD-GBSA Prime batch on {host}: compounds={len(batch["members"])}, '
                                       f'snapshots={sum(m["snapshots"] for m in batch["members"])}, '
                                       f'cpu_slots={batch["slots"]}.', flush=True)
                     if result.get('status') == 'done':

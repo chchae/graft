@@ -87,8 +87,18 @@ one native batch at a time under the existing project and cross-project
 submission fences. The 192-slot ceiling and explicit smaller Prime CPU cap
 apply on each endpoint. The existing stage-specific executable and environment
 settings apply to every listed server. Saved native manifests retain their
-endpoints and scientific settings. These routes cover integrated CReM Generate
-and standalone Prime GBSA. REINVENT and MD-GBSA retain their own configuration.
+endpoints and scientific settings. REINVENT and Desmond retain their own
+execution settings.
+
+For new MD selections, use the configured second servers for snapshot Prime.
+Freeze CPU-weighted compound assignments and keep replicas together. Reuse
+the standalone Prime suite and CPU limits, with a snapshot-specific suite
+override and optional smaller CPU cap. Verify each shared path through SSH.
+Run one native localhost parent per endpoint with one subjob per verified
+snapshot. Independent endpoints may run concurrently under the existing
+submission fences. Recover saved work on its original endpoint. Preserve
+the default `ENERGY -frozen` protocol, the explicitly enabled flexible
+`REAL_MIN` protocol, and explicit local-compute false as an opt-out.
 
 ## Second-server routing for LigPrep, Glide and Prime GBSA (2026-12-23)
 

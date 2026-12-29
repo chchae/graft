@@ -20,7 +20,7 @@ schrodinger = "/share/opt/schrodinger/2026-1"
 # 환경변수 SCHRODINGER_LICENSE_SERVERS → SCHROD_LICENSE → 이 설정 순으로 사용합니다.
 schrodinger-license-servers = "virusgpu1:53000;atlas:53000"
 use-slurm = true                   # Amber Slurm array + SSH shards
-second-server = "primer:192:/home1/prime_share;primer1:192:/home1/prime1_share;"
+second-server = "primer1:192:/home1/prime1_share;primer2:192:/home1/prime2_share;"
 host = "t41-cpu:128"               # 필수 공통 키; 위 Slurm 경로가 우선 적용됨
 # use-slurm은 CReM 실행 위치나 MD의 호스트 설정을 바꾸지 않습니다.
 # tail-timeout = 300               # 기본값(초); native job을 취소하는 제한이 아님
@@ -122,7 +122,6 @@ prime-gbsa-input-count = 500
 prime-gbsa-flexdist = 6.0           # Å; ligand 주변 flexible receptor
 prime-gbsa-local-compute = true
 # second-server가 지정되면 서버 목록과 공유 경로를 그 설정에서 가져옵니다.
-prime-gbsa-local-host = "primer"
 prime-gbsa-local-cpus = 192         # 화합물당 한 subjob; 준비된 작업 수 내에서 동시 실행
 # prime-gbsa-local-work-dir = "/home1/prime_share"  # 기본값
 prime-gbsa-local-schrodinger = "/home/schrodinger/2026-4"
@@ -130,7 +129,7 @@ prime-gbsa-local-schrodinger = "/home/schrodinger/2026-4"
 # prime-gbsa-license-retries = 3     # 기본값
 
 # ── 9. MD-GBSA (Desmond MD → snapshot별 Prime GBSA) ───────────────────
-# md-gbsa = true
+md-gbsa = true
 md-gbsa-input-count = 100           # Prime 결과에서 선별; input-ratio보다 우선
 md-gbsa-production-ns = 2.5
 md-gbsa-snapshots = 5              # 추출 목표; Prime NJOBS는 실제 프레임 수로 결정
@@ -141,13 +140,9 @@ md-gbsa-snapshots = 5              # 추출 목표; Prime NJOBS는 실제 프레
 # md-gbsa-schrodinger = "/share/opt/schrodinger/2026-1"
 # md-gbsa-remote-work-dir는 기본적으로 <out-dir>/graft-md-gbsa-runs
 
-# MD snapshot의 Prime GBSA 실행 환경
-# Reference에 저장된 MD ensemble과 동일한 post-MD Prime 계산 경로를 사용합니다.
-md-gbsa-local-compute = true
-md-gbsa-local-host = "primer"
-md-gbsa-local-cpus = 192            # 여러 분자의 프레임이 공유하는 CPU 예산
-# md-gbsa-local-work-dir = "/home1/prime_share"  # 기본값
-md-gbsa-local-schrodinger = "/home/schrodinger/2026-4"
+# Desmond는 MD GPU 호스트에서 실행하고, 새 snapshot Prime 배치는 second-server로 보냅니다.
+# primer1/primer2에서 각각 최대 192 CPU 슬롯을 사용합니다. 명시한 MD 전용 CPU 한도는 선택 사항입니다.
+# md-gbsa-local-cpus = 192
 
 # ── 10. FEP 후보 내보내기 / 외부 점수 가져오기 ────────────────────────
 # 현재 MD-GBSA 결과에서 최대 250개를 내보냅니다. 실제 FEP 계산 실행 설정은 아닙니다.

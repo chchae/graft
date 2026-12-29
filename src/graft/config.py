@@ -533,6 +533,18 @@ def md_gbsa_settings(config: dict[str, Any], base: Path | None = None) -> dict[s
         result['md_gbsa_' + suffix.replace('-', '_')] = _require_absolute_unix_path(
             config.get(key, default), key, 'an absolute remote path'
         )
+    servers = second_server_settings(config).get('second_servers')
+    if servers and config.get('md-gbsa-local-compute', True):
+        prime = prime_gbsa_local_settings(config)
+        cap = config.get('md-gbsa-local-cpus', 192)
+        result.update(
+            md_gbsa_local_compute=True,
+            md_gbsa_second_servers=[dict(server, cpus=min(server['cpus'], cap))
+                                    for server in prime['prime_gbsa_second_servers']],
+            md_gbsa_snapshot_minimize=local,
+        )
+        if 'md-gbsa-local-schrodinger' not in config:
+            result['md_gbsa_local_schrodinger'] = prime['prime_gbsa_local_schrodinger']
     return result
 
 

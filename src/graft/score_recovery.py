@@ -41,11 +41,10 @@ def recover_md(args, iteration, saved):
             if result['status'] not in ('ready','recover'):
                 raise RuntimeError('Unexpected MD retry response')
             if settings.get('local_compute'):
-                from graft.md_gbsa_local import task_root
+                from graft.md_gbsa_local import backend_for, call, task_root
                 local_root = task_root(settings, cid, r)
                 if local_root.exists():
-                    result = md_gbsa.response(md_gbsa.remote_call(settings['local_compute'],
-                        'retry', str(local_root), '--ids', token))
+                    result = call(backend_for(settings, cid), 'retry', local_root, '--ids', token)
                     if result['status'] not in ('ready','recover'):
                         raise RuntimeError('Unexpected Prime retry response')
             progress.pop(key,None)

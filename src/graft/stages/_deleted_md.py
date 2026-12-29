@@ -1,5 +1,6 @@
 """Verify retired MD work after its compound rows and local output were deleted."""
 import json
+from pathlib import Path
 import shlex
 
 from graft import md_gbsa
@@ -15,7 +16,7 @@ request = json.load(sys.stdin)
 selection = request['selection']
 settings = selection['settings']
 local = request['local']
-remote = settings['local_compute'] if local else settings
+remote = request['prime_backend'] if local else settings
 root = Path(remote['root'])
 if root.is_symlink() or not root.is_dir():
     raise RuntimeError('MD recovery root is missing or uncertain: ' + str(root))
@@ -40,7 +41,7 @@ else:
     spec = importlib.util.spec_from_file_location('graft_frozen_native', root/'native.py')
     native = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(native)
-ids = set(selection['ids'])
+ids = set(remote.get('ids', selection['ids']) if local else selection['ids'])
 replicates = settings['replicates']
 metadata, jobs, prime, recovered = {}, {}, [], []
 with ExitStack() as stack:
@@ -80,7 +81,7 @@ with ExitStack() as stack:
             if not local and path.parent.name == 'prime' and settings.get('local_compute'):
                 if not value.get('job_id'):
                     raise RuntimeError('Copied Prime launch identity is uncertain')
-                prime.append(value)
+                prime.append(dict(value, compound_id=int(path.relative_to(root).parts[0][6:])))
                 continue
             if not value.get('job_id'):
                 if local or value.get('client_exit') in (None, 0):
@@ -112,20 +113,24 @@ print(json.dumps(dict(root=str(root), metadata=metadata, native=evidence,
 
 
 def reconcile(selection):
+    from graft.md_gbsa_local import backends, control_helper, shared_root
+
     settings = selection['settings']
     proofs = []
     prime = []
-    for local in (False, True) if settings.get('local_compute') else (False,):
-        remote = settings['local_compute'] if local else settings
+    for remote in (settings, *backends(settings)):
         jobs = md_gbsa.response(md_gbsa.remote_call(remote, 'jobs', remote['root']))
         if jobs:
             raise RuntimeError('MD/Prime jobs are active or uncertain; deletion recovery withheld')
-        request = dict(selection=selection, local=local, prime_journals=prime)
-        if local:
-            from graft.md_gbsa_local import control_helper
-            request['adapter'] = str(control_helper(remote))
+        request = dict(selection=selection, local=remote is not settings)
+        if remote is not settings:
+            request['prime_backend'] = remote
+            request['prime_journals'] = [record for record in prime
+                                         if 'ids' not in remote or record['compound_id'] in remote['ids']]
+            request['adapter'] = str(Path(remote['root']) / control_helper(remote).relative_to(shared_root(remote)))
         result = json.loads(md_gbsa.ssh(remote['ssh_host'], shlex.join([
             remote['suite']+'/run', 'python3', '-c', PROBE]), input=json.dumps(request)))
-        prime = result['prime_journals']
+        if remote is settings:
+            prime = result['prime_journals']
         proofs.append(result)
     return dict(selection=selection, roots=proofs)

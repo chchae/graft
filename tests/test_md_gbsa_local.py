@@ -53,6 +53,54 @@ def test_local_defaults_and_legacy_protocol_stays_separate():
     assert 'prime_job_type' not in settings['protocol']
 
 
+def test_second_server_routes_pin_cpu_budget_and_export_paths(tmp_path, monkeypatch):
+    config = {
+        'second-server': f'primer1:192:{tmp_path}/one;primer2:128:{tmp_path}/two;',
+        'prime-gbsa-local-schrodinger': '/prime/suite',
+        'prime-gbsa-local-cpus': 160,
+        'md-gbsa-local-cpus': 144,
+    }
+    args = SimpleNamespace(**md_gbsa_settings(config))
+    monkeypatch.setattr(local, 'remote_path', lambda path: Path('/export')/path.parent.name/path.name)
+    settings = local.add_settings(args, dict(root='/slurm/run', ranking_ids=list(range(1, 9)), protocol={}))
+    ports = local.backends(settings)
+    assert [(p['ssh_host'], p['slots'], p['suite']) for p in ports] == [
+        ('primer1', 144, '/prime/suite'), ('primer2', 128, '/prime/suite')]
+    assert [p['ids'] for p in ports] == [[1, 3, 5, 7], [2, 4, 6, 8]]
+    assert settings['protocol'] == {'prime_job_type': 'ENERGY'}
+
+    calls = []
+    def remote(backend, action, root, *extra):
+        calls.append((backend['ssh_host'], action, root))
+        return 'GRAFT_MD='+json.dumps(dict(owner=local.owner(settings, backend)))
+    monkeypatch.setattr(md_gbsa, 'remote_call', remote)
+    local.prepare(settings)
+    backend = local.backend_for(settings, 2)
+    local.call(backend, 'verify', local.task_root(settings, 2, 0))
+    assert calls == [
+        ('primer1', 'check', ports[0]['root']),
+        ('primer2', 'check', ports[1]['root']),
+        ('primer2', 'verify', ports[1]['root']+'/CMPID_2/replica01')]
+    assert Path(ports[1]['shared_root'], 'owner.json').is_file()
+    Path(ports[1]['shared_root'], 'owner.json').unlink()
+    with pytest.raises(RuntimeError, match='launch reconciliation required'):
+        local.prepare(settings, recover=True)
+    assert not md_gbsa_settings(dict(config, **{'md-gbsa-local-compute': False}))['md_gbsa_local_compute']
+
+
+def test_second_server_pool_preserves_frozen_energy_protocol(task):
+    from graft.md_gbsa_jobcontrol import pool_command
+
+    root, config = task
+    config['protocol'] = dict(snapshots=1, seed=1, prime_job_type='ENERGY')
+    write(root/'input.json', config)
+    assert calculator.validate_input(root) == config
+    command = pool_command(Path('/suite'), 192, 200, config['protocol']['prime_job_type'])
+    assert command[command.index('-job_type')+1:command.index('-job_type')+3] == ['ENERGY', '-frozen']
+    assert command[command.index('-HOST')+1] == 'localhost:192'
+    assert command[command.index('-NJOBS')+1] == '200'
+
+
 def test_adam_command_is_local_minimization_with_sixteen_slots(task,monkeypatch):
     root, config = task
     commands = []

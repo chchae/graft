@@ -42,8 +42,8 @@ def context(args):
     md_protocol = {key:getattr(args, 'md_gbsa_'+key) for key in
                    ('production_ns','equilibration_ns','snapshots','analysis_start_fraction','seed')}
     local_md = getattr(args, 'md_gbsa_local_compute', False)
-    if local_md:
-        md_protocol.update(prime_job_type='REAL_MIN', prime_flexdist=6.0, prime_flexgroup='residue')
+    from graft.md_gbsa_local import prime_protocol
+    md_protocol.update(prime_protocol(args))
     return dict(target=dict(grid_sha256=digest(args.grid),
                             amber_receptor_sha256=digest(amber_receptor) if amber_receptor != default else None,
                             prime_receptor_sha256=digest(prime_receptor) if prime_receptor else None),

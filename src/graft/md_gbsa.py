@@ -73,7 +73,7 @@ def remote_jobs_batch(settings):
 
 def remote_call(settings, action, root, *extra):
     helper = settings['helper']
-    if action == 'jobs' and Path(helper).name == 'prime_gbsa_local_native.py':
+    if action == 'jobs' and Path(helper).name in ('prime_gbsa_local_native.py', 'md_gbsa_local_native.py'):
         # Single registrations need the same independent read-only query as
         # grouped registrations. A retired run may no longer contain its
         # frozen helper; keep inspecting native jobs and surviving journals.
@@ -99,8 +99,8 @@ def remote_call(settings, action, root, *extra):
                 upload(settings['ssh_host'], source, helper)
                 _dispatch_uploaded.add(key)
     elif Path(helper).name == 'md_gbsa_local_native.py':
-        from graft.md_gbsa_local import control_helper
-        helper = str(control_helper(settings))
+        from graft.md_gbsa_local import control_helper, shared_root
+        helper = str(Path(settings['root']) / control_helper(settings).relative_to(shared_root(settings)))
     output = ssh(settings['ssh_host'],shlex.join([settings['suite']+'/run',helper,action,root,*extra]))
     # Native adapters announce launches separately from the machine response.
     # Polling saved jobs emits no command and cannot look like a new submission.
@@ -359,7 +359,8 @@ def persist_ready_compound(args, iteration, cid, settings, progress, directory):
                     remote_root=settings['root'],suite=settings['suite'],
                     native=[v.get('native',{}) for v in results])
         if settings.get('local_compute'):
-            merged['local_compute']=settings['local_compute']
+            from graft.md_gbsa_local import backend_for
+            merged['local_compute'] = backend_for(settings, cid)
         save(directory/f'CMPID_{cid}.json',merged)
         database.store_md_gbsa_result(args.db_path,iteration,cid,merged)
         print(f'MD-GBSA CMPID_{cid}: DB committed; snapshots={len(frames)}.', flush=True)
@@ -457,7 +458,10 @@ def run(args, iteration):
     save(directory/'selection.json',saved)
     prepare(settings,saved['ids'])
     if settings.get('local_compute'):
-        md_gbsa_local.prepare(settings)
+        if 'ids' in settings['local_compute']:
+            md_gbsa_local.prepare(settings, recover=True)
+        else:
+            md_gbsa_local.prepare(settings)
     from graft import schrodinger_guard as guard
     guard.register_md_remote(settings)
     rows=database.md_gbsa_rows(args.db_path,iteration)
